@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### AlloyBar — Personal Non-Commercial Fork (`3.4.7-alloybar.1`, build `111`)
+### AlloyBar — Personal Non-Commercial Fork (`3.4.7-alloybar.2`, build `112`)
 Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signing, `AppInfo.selfUpdatesDisabled = true`) in compliance with `TRADEMARKS.md`. Intended for personal, non-commercial use only. Based on Vorssaint `v3.4.7` (GPL-3.0-or-later) with Textream `v1.8.0` (MIT), Blood `v0.0.25` (MIT), and Rust `1.97.1`.
 
 ### Changed
@@ -14,6 +14,7 @@ Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signin
 - Removed upstream signing team ID from `FanControlXPC.swift` and replaced the sample Team ID literal in `heavy_data.blood` unit tests.
 
 ### Added
+- **Google Antigravity integration** in Dynamic Island AI Agents (`AntigravityReader.swift`, `AgentProvider.antigravity`): reads local `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl` transcripts (metadata and exact `input_tokens`, `cache_read_tokens`, `output_tokens`, `model`, `created_at`, and live turn state only — prompts, replies, thinking, and tool output are never decoded or stored). Shows the real Antigravity app icon (`com.google.antigravity`), readable Gemini model names, archive persistence, and a dedicated Settings toggle (`notchAgentsAntigravity`).
 - Native **Blood core** (`Sources/VorssaintBloodCore/`, 20 logic modules, 74 `@export`s, 5,212 LOC, `79` `T _vcore_*` symbols) covering speech alignment, command bar, clipboard search, lyrics, watch, URL cleaning, snippets, file search, color, semver, fan curve, metrics, agent pricing, calculator, scratchpad, system gates, image ops, heavy data, recorder timeline, and gesture/scroll kernels.
 - Zero-dependency **Rust core** (`Sources/VorssaintRustCore/`, 10 modules, 38 `T _vrs_*` exports, 2,411 LOC) covering recorder motion, keyboard debounce, disk/NVMe SMART, app updates comparison, agent summary/Claude block rollup, pure arithmetic fast-path, DDC/CI brightness helpers, window layout geometry, peripheral battery parsing, and media/scroll sizing.
 - **Blood ↔ Rust hybrid recorder pipeline** (`vcore_motion_solve_timeline`): Blood directly invokes Rust's `_vrs_motion_resample_points`, `_vrs_motion_filtfilt`, and `_vrs_motion_anchor_batch` in one Swift → native crossing, finishing with O(N) shake restoration and idle pointer-opacity computation (29.66× faster on 600 frames vs prior pipeline; bit-exact `0.00e+00` diff).

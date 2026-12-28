@@ -3,6 +3,7 @@
 > **AlloyBar** (`com.cgradying.alloybar`) is a **personal, non-commercial**, unofficial fork of [`vorssaint/vorssaint-utils`](https://github.com/vorssaint/vorssaint-utils) (`v3.4.7`, GPL-3.0-or-later), rebranded with its own app name, bundle identifier, icon, and update behavior (`AppInfo.selfUpdatesDisabled = true`) in accordance with [`TRADEMARKS.md`](TRADEMARKS.md). It is **not** official Vorssaint, is **not** endorsed by the Vorssaint maintainer, and is shared strictly for personal, non-commercial use.
 >
 > It integrates:
+> - **Google Antigravity** tracking in Dynamic Island AI Agents (`AntigravityReader.swift`) — reads local `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl` token counts and live turn activity with zero prompts/replies stored.
 > - Core teleprompter features from [`f/textream`](https://github.com/f/textream) (`v1.8.0`, MIT — see `Resources/Textream-LICENSE.txt`, font `Resources/Fonts/OpenDyslexic-OFL.txt`).
 > - A unified pure-logic native core (`Sources/VorssaintBloodCore/`, 20 logic modules / 74 exports / 5,212 LOC) written in [`anomalyco/blood`](https://github.com/anomalyco/blood) (`v0.0.25`, MIT — see `Resources/Blood-LICENSE.txt` and `Sources/VorssaintBloodCore/README.md`), including a Blood ↔ Rust hybrid recorder timeline pipeline (`vcore_motion_solve_timeline`).
 > - A zero-dependency native Rust core (`Sources/VorssaintRustCore/`, 10 modules / 38 `vrs_*` exports / 2,411 LOC, built automatically with Rust `1.97.1` — see `Sources/VorssaintRustCore/README.md`).
