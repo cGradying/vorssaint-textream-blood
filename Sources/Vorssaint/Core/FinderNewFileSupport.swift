@@ -327,9 +327,9 @@ enum FinderNewFileExtensionElection {
 enum FinderNewFileExchange {
     private static var menuDomain: CFString {
         #if VORSSAINT_DEVELOPMENT
-        return "com.vorssaint.utils.dev.finder-new-file-menu" as CFString
+        return "com.cgradying.alloybar.dev.finder-new-file-menu" as CFString
         #else
-        return "com.vorssaint.utils.finder-new-file-menu" as CFString
+        return "com.cgradying.alloybar.finder-new-file-menu" as CFString
         #endif
     }
 

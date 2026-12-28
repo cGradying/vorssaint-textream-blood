@@ -7,15 +7,15 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Vorssaint</string>
+	<string>AlloyBar</string>
 	<key>CFBundleExecutable</key>
-	<string>Vorssaint</string>
+	<string>AlloyBar</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIconName</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.vorssaint.utils</string>
+	<string>com.cgradying.alloybar</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleLocalizations</key>
@@ -40,11 +40,11 @@
 		<string>ca</string>
 	</array>
 	<key>CFBundleName</key>
-	<string>Vorssaint</string>
+	<string>AlloyBar</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>3.4.7-hybrid.1</string>
+	<string>3.4.7-alloybar.1</string>
 	<key>CFBundleSupportedPlatforms</key>
 	<array>
 		<string>MacOSX</string>
@@ -53,13 +53,13 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.vorssaint.utils.finder-new-file</string>
+			<string>com.cgradying.alloybar.finder-new-file</string>
 			<key>CFBundleURLSchemes</key>
-			<array><string>vorssaint-new-file</string></array>
+			<array><string>alloybar-new-file</string></array>
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>110</string>
+	<string>111</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>
@@ -93,12 +93,12 @@
 	<key>NSCameraUseContinuityCameraDeviceType</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>© 2026 Vorssaint</string>
+	<string>© 2026 cGradying (Personal non-commercial fork of Vorssaint, GPL-3.0-or-later)</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>com.vorssaint.utils.finder-new-file.reorder</string>
+			<string>com.cgradying.alloybar.finder-new-file.reorder</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.data</string>

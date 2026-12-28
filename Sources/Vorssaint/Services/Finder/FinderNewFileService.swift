@@ -100,9 +100,9 @@ enum FinderNewFileService {
     /// Only an explicit Clear all permissions/uninstall may change it.
     static func clearExtensionPermission() -> Bool {
         #if VORSSAINT_DEVELOPMENT
-        let id = "com.vorssaint.utils.dev.finder-new-file"
+        let id = "com.cgradying.alloybar.dev.finder-new-file"
         #else
-        let id = "com.vorssaint.utils.finder-new-file"
+        let id = "com.cgradying.alloybar.finder-new-file"
         #endif
         // Use the exact identifier and verify the system election, rather
         // than relying on a potentially stale FinderSync enablement query.

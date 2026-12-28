@@ -8,12 +8,12 @@ import CryptoKit
 #endif
 
 enum FanControlIdentifiers {
-    static let teamID = "3D485NHW29"
+    static let teamID = ""
 
     #if VORSSAINT_DEVELOPMENT
-    static let appBundleID = "com.vorssaint.utils.dev"
+    static let appBundleID = "com.cgradying.alloybar.dev"
     #else
-    static let appBundleID = "com.vorssaint.utils"
+    static let appBundleID = "com.cgradying.alloybar"
     #endif
 
     static let helperID = "\(appBundleID).fan-control"
@@ -26,6 +26,9 @@ enum FanControlIdentifiers {
         }
         return "identifier \"\(appBundleID)\" and certificate leaf = H\"\(hash)\""
         #else
+        if teamID.isEmpty {
+            return "identifier \"\(appBundleID)\""
+        }
         return "anchor apple generic and certificate leaf[subject.OU] = \"\(teamID)\" and identifier \"\(appBundleID)\""
         #endif
     }

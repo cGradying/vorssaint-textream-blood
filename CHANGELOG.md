@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.4.7-alloybar.1] - 2026-12-28
+
+### AlloyBar — Personal Non-Commercial Fork Release
+Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signing, `AppInfo.selfUpdatesDisabled = true`) in compliance with `TRADEMARKS.md`. Intended for personal, non-commercial use only. Based on Vorssaint `v3.4.7` (GPL-3.0-or-later) with Textream `v1.8.0` (MIT), Blood `v0.0.25` (MIT), and Rust `1.97.1`.
+
+### Changed
+- Rebranded app display name, executable, bundle ID, Finder extension, LaunchServices fan helper label, URL scheme (`alloybar-new-file`), and app/menu-bar icons to **AlloyBar**.
+- Removed upstream signing team ID from `FanControlXPC.swift` and replaced the sample Team ID literal in `heavy_data.blood` unit tests.
+
 ## [3.4.7-hybrid.1] - 2026-12-28
 
 ### Unofficial Personal Fork Release
