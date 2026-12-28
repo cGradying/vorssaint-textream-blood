@@ -3,6 +3,7 @@
 
 import AppKit
 import SwiftUI
+import VorssaintBloodCore
 
 enum MetricDetailKind: String, Equatable, Identifiable {
     case cpu, gpu, memory, network, disk, battery, power, fan, connectedDevices
@@ -238,7 +239,7 @@ struct MetricDetailView: View {
         case .power:
             let peak = MetricFormat.graphCeiling(monitor.snapshot.systemPowerHistory.max() ?? 0, unitStep: 1000)
             historyGraph(monitor.snapshot.systemPowerHistory, color: summaryColor, maxValue: peak,
-                         ceilingLabel: MetricFormat.watts(peak))
+                         ceilingLabel: MetricFormat.watts(peak), formatValue: MetricFormat.watts)
         case .fan, .connectedDevices:
             EmptyView()
         }
@@ -246,15 +247,58 @@ struct MetricDetailView: View {
 
     @ViewBuilder
     private func historyGraph(_ values: [Double], color: Color, maxValue: Double = 1,
-                              ceilingLabel: String = MetricFormat.percent(1)) -> some View {
+                              ceilingLabel: String = MetricFormat.percent(1),
+                              formatValue: @escaping (Double) -> String = MetricFormat.percent) -> some View {
         if values.count >= 2 {
-            Sparkline(values: values,
-                      color: color,
-                      maxValue: maxValue,
-                      showsZeroBaseline: true)
-                .frame(height: 38)
-                .graphCeilingLabel(ceilingLabel)
+            VStack(spacing: 4) {
+                Sparkline(values: values,
+                          color: color,
+                          maxValue: maxValue,
+                          showsZeroBaseline: true)
+                    .frame(height: 38)
+                    .graphCeilingLabel(ceilingLabel)
+                chartStatsRow(values, formatValue: formatValue)
+            }
         }
+    }
+
+    @ViewBuilder
+    private func chartStatsRow(_ values: [Double], formatValue: (Double) -> String) -> some View {
+        let stats = Self.computeStats(values)
+        if let stats {
+            HStack(spacing: 10) {
+                statToken("MIN", formatValue(stats.min))
+                statToken("AVG", formatValue(stats.avg))
+                Spacer(minLength: 0)
+                statToken("PK", formatValue(stats.max))
+            }
+            .padding(.top, 1)
+        }
+    }
+
+    private func statToken(_ label: String, _ value: String) -> some View {
+        HStack(spacing: 3) {
+            Text(label)
+                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.tertiary)
+            Text(value)
+                .font(.system(size: 9.2, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private static func computeStats(_ values: [Double]) -> (min: Double, max: Double, avg: Double)? {
+        guard !values.isEmpty else { return nil }
+        var out = [Double](repeating: 0, count: 4)
+        let ok = values.withUnsafeBufferPointer { vb in
+            out.withUnsafeMutableBufferPointer { ob in
+                guard let vp = vb.baseAddress, let op = ob.baseAddress else { return UInt8(0) }
+                return vcore_chart_stats(vp, vb.count, op, ob.count)
+            }
+        }
+        guard ok == 1 else { return nil }
+        return (out[0], out[1], out[2])
     }
 
     @ViewBuilder

@@ -130,6 +130,24 @@ size_t vrs_hw_proc_cpu_all(int32_t *out_pids, uint64_t *out_ns, size_t cap);
 size_t vrs_hw_proc_top_memory(size_t limit, int32_t *out_pids, uint64_t *out_bytes, size_t cap);
 size_t vrs_hw_proc_name(int32_t pid, uint8_t *out_ptr, size_t cap);
 
+typedef struct {
+    double adapter_max_watts;
+    int64_t voltage_mv;
+    int64_t amperage_ma;
+    int64_t current_capacity;
+    int64_t max_capacity;
+    int64_t cycle_count;
+    int64_t design_capacity;
+    int64_t full_charge_capacity;
+    uint32_t present_mask;
+    uint8_t flags;
+    uint8_t _pad[3];
+} VrsBatterySnapshot;
+
+size_t vrs_hw_net_counters(uint8_t *out_names, uint64_t *out_rx, uint64_t *out_tx, size_t cap);
+size_t vrs_hw_disk_io_counters(uint8_t *out_names, uint64_t *out_read, uint64_t *out_write, size_t cap);
+uint8_t vrs_hw_battery_snapshot(VrsBatterySnapshot *out);
+
 #ifdef __cplusplus
 }
 #endif

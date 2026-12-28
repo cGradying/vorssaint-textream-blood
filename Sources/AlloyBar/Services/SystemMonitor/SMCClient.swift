@@ -134,8 +134,7 @@ final class SMCClient {
         input.keyInfo.dataSize = 4
         input.data8 = Self.cmdReadKey
         guard let out = call(&input), out.result == 0 else { return 0 }
-        let b = withUnsafeBytes(of: out.bytes) { Array($0.prefix(4)) }
-        return Int(UInt32(b[0]) << 24 | UInt32(b[1]) << 16 | UInt32(b[2]) << 8 | UInt32(b[3]))
+        return Int(UInt32(out.bytes.0) << 24 | UInt32(out.bytes.1) << 16 | UInt32(out.bytes.2) << 8 | UInt32(out.bytes.3))
     }
 
     private func call(_ input: inout SMCParamStruct) -> SMCParamStruct? {

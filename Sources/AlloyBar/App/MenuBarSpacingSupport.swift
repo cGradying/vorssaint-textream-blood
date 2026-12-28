@@ -17,10 +17,10 @@ enum MenuBarMetricSpacing: String, CaseIterable {
 }
 /// How percentage based monitor readings appear in the menu bar. Values keep
 /// the existing numeric blocks; bars replace CPU, GPU, memory and disk usage
-/// with a compact vertical gauge. Readings without a fixed 0...100 scale stay
-/// numeric in either mode.
+/// with a compact vertical gauge; arch renders compact Waybar/btop-style pills
+/// with a live per-core spectrum on CPU (Super + Efficiency clusters).
 enum MenuBarMetricAppearance: String, CaseIterable {
-    case values, bars
+    case values, bars, arch
 
     var allowsCombinedTemperatures: Bool { self == .values }
 

@@ -78,6 +78,15 @@ extern "C" {
     fn proc_listallpids(buffer: *mut c_void, buffersize: i32) -> i32;
     fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut c_void) -> i32;
     fn proc_name(pid: i32, buffer: *mut c_void, buffersize: u32) -> i32;
+    fn sysctl(
+        name: *const i32,
+        namelen: u32,
+        oldp: *mut c_void,
+        oldlenp: *mut usize,
+        newp: *const c_void,
+        newlen: usize,
+    ) -> i32;
+    fn if_indextoname(ifindex: u32, ifname: *mut u8) -> *mut u8;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -87,6 +96,8 @@ extern "C" {
     fn CFDictionaryGetTypeID() -> usize;
     fn CFArrayGetTypeID() -> usize;
     fn CFNumberGetTypeID() -> usize;
+    fn CFBooleanGetTypeID() -> usize;
+    fn CFBooleanGetValue(boolean: *const c_void) -> u8;
     fn CFStringGetTypeID() -> usize;
     fn CFDictionaryGetValue(dict: *const c_void, key: *const c_void) -> *const c_void;
     fn CFArrayGetCount(array: *const c_void) -> isize;
@@ -112,6 +123,7 @@ extern "C" {
 #[link(name = "IOKit", kind = "framework")]
 extern "C" {
     fn IOServiceMatching(name: *const u8) -> *mut c_void;
+    fn IOServiceGetMatchingService(main_port: u32, matching: *mut c_void) -> u32;
     fn IOServiceGetMatchingServices(
         main_port: u32,
         matching: *mut c_void,
@@ -619,6 +631,467 @@ pub unsafe extern "C" fn vrs_hw_proc_name(pid: i32, out_ptr: *mut u8, cap: usize
     buf.iter().position(|&b| b == 0).unwrap_or(buf.len())
 }
 
+// MARK: - Network counters (`NET_RT_IFLIST2`, reusable buffer)
+
+/// Reads 64-bit interface byte counters via `NET_RT_IFLIST2` using a cached
+/// heap buffer so repeated sampling ticks do zero buffer reallocations.
+/// Writes NUL-padded 16-byte names into `out_names` and `(rx, tx)` pairs into
+/// `out_rx`/`out_tx`. Returns interface count.
+#[no_mangle]
+pub unsafe extern "C" fn vrs_hw_net_counters(
+    out_names: *mut u8,
+    out_rx: *mut u64,
+    out_tx: *mut u64,
+    cap: usize,
+) -> usize {
+    if out_names.is_null() || out_rx.is_null() || out_tx.is_null() || cap == 0 {
+        return 0;
+    }
+    static NET_BUF: OnceLock<Mutex<(Vec<u8>, HashMap<u32, [u8; 16]>)>> = OnceLock::new();
+    let mutex = NET_BUF.get_or_init(|| Mutex::new((Vec::with_capacity(8192), HashMap::with_capacity(32))));
+    let mut guard = match mutex.lock() {
+        Ok(b) => b,
+        Err(_) => return 0,
+    };
+    let (ref mut buf, ref mut if_names) = *guard;
+    let mib: [i32; 6] = [4, 17, 0, 0, 6, 0]; // CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0
+    if buf.len() < 8192 {
+        buf.resize(8192, 0);
+    }
+    let mut actual = buf.len();
+    if sysctl(mib.as_ptr(), 6, buf.as_mut_ptr() as *mut c_void, &mut actual, ptr::null(), 0) != 0 {
+        let mut length: usize = 0;
+        if sysctl(mib.as_ptr(), 6, ptr::null_mut(), &mut length, ptr::null(), 0) != 0 || length == 0 {
+            return 0;
+        }
+        buf.resize(length + 512, 0);
+        actual = buf.len();
+        if sysctl(mib.as_ptr(), 6, buf.as_mut_ptr() as *mut c_void, &mut actual, ptr::null(), 0) != 0 {
+            return 0;
+        }
+    }
+    let mut offset = 0usize;
+    let mut written = 0usize;
+    while offset + 112 <= actual && written < cap {
+        let msg_len = u16::from_ne_bytes([buf[offset], buf[offset + 1]]) as usize;
+        if msg_len == 0 || offset + msg_len > actual {
+            break;
+        }
+        let msg_type = buf[offset + 3];
+        if msg_type == 18 && offset + 160 <= actual {
+            // RTM_IFINFO2
+            let if_index = u16::from_ne_bytes([buf[offset + 12], buf[offset + 13]]) as u32;
+            let cached = match if_names.get(&if_index) {
+                Some(n) => Some(*n),
+                None => {
+                    let mut name_buf = [0u8; 16];
+                    if !if_indextoname(if_index, name_buf.as_mut_ptr()).is_null() {
+                        if_names.insert(if_index, name_buf);
+                        Some(name_buf)
+                    } else {
+                        None
+                    }
+                }
+            };
+            if let Some(name_buf) = cached {
+                let ib = u64::from_ne_bytes(buf[offset + 96..offset + 104].try_into().unwrap());
+                let ob = u64::from_ne_bytes(buf[offset + 104..offset + 112].try_into().unwrap());
+                let dst = out_names.add(written * 16);
+                ptr::copy_nonoverlapping(name_buf.as_ptr(), dst, 16);
+                *out_rx.add(written) = ib;
+                *out_tx.add(written) = ob;
+                written += 1;
+            }
+        }
+        offset += msg_len;
+    }
+    written
+}
+
+// MARK: - Disk IO counters (cached `IOBlockStorageDriver` / `IOMedia` stats)
+
+#[inline]
+unsafe fn cf_read_u64(dict: *const c_void, key: *const c_void, num_tid: usize) -> Option<u64> {
+    let val = CFDictionaryGetValue(dict, key);
+    if val.is_null() || CFGetTypeID(val) != num_tid {
+        return None;
+    }
+    let mut iv: i64 = 0;
+    if CFNumberGetValue(val, K_CF_NUMBER_SINT64_TYPE, &mut iv as *mut i64 as *mut c_void) != 0 && iv >= 0 {
+        return Some(iv as u64);
+    }
+    let mut fv: f64 = 0.0;
+    if CFNumberGetValue(val, K_CF_NUMBER_FLOAT64_TYPE, &mut fv as *mut f64 as *mut c_void) != 0 && fv >= 0.0 {
+        return Some(fv as u64);
+    }
+    None
+}
+
+#[inline]
+unsafe fn cf_read_i64(dict: *const c_void, key: *const c_void, num_tid: usize) -> Option<i64> {
+    let val = CFDictionaryGetValue(dict, key);
+    if val.is_null() || CFGetTypeID(val) != num_tid {
+        return None;
+    }
+    let mut iv: i64 = 0;
+    if CFNumberGetValue(val, K_CF_NUMBER_SINT64_TYPE, &mut iv as *mut i64 as *mut c_void) != 0 {
+        return Some(iv);
+    }
+    None
+}
+
+#[inline]
+unsafe fn cf_read_bool(dict: *const c_void, key: *const c_void, bool_tid: usize) -> Option<bool> {
+    let val = CFDictionaryGetValue(dict, key);
+    if val.is_null() || CFGetTypeID(val) != bool_tid {
+        return None;
+    }
+    Some(CFBooleanGetValue(val) != 0)
+}
+
+#[inline]
+fn is_whole_disk_bsd(name: &[u8]) -> bool {
+    if !name.starts_with(b"disk") || name.len() <= 4 {
+        return false;
+    }
+    name[4..].iter().all(|b| b.is_ascii_digit())
+}
+
+/// Reads cumulative `(read, write)` byte counters for whole disks directly from
+/// cached `IOBlockStorageDriver` / `IOMedia` services via CoreFoundation.
+#[no_mangle]
+pub unsafe extern "C" fn vrs_hw_disk_io_counters(
+    out_names: *mut u8,
+    out_read: *mut u64,
+    out_write: *mut u64,
+    cap: usize,
+) -> usize {
+    if out_names.is_null() || out_read.is_null() || out_write.is_null() || cap == 0 {
+        return 0;
+    }
+    static K_STATS: OnceLock<StaticCFStr> = OnceLock::new();
+    static K_READ: OnceLock<StaticCFStr> = OnceLock::new();
+    static K_WRITE: OnceLock<StaticCFStr> = OnceLock::new();
+    static K_BSD: OnceLock<StaticCFStr> = OnceLock::new();
+    let k_stats = K_STATS.get_or_init(|| make_static_cf_key(b"Statistics")).0 as *const c_void;
+    let k_read = K_READ.get_or_init(|| make_static_cf_key(b"Bytes (Read)")).0 as *const c_void;
+    let k_write = K_WRITE.get_or_init(|| make_static_cf_key(b"Bytes (Write)")).0 as *const c_void;
+    let k_bsd = K_BSD.get_or_init(|| make_static_cf_key(b"BSD Name")).0 as *const c_void;
+    let dict_tid = CFDictionaryGetTypeID();
+    let num_tid = CFNumberGetTypeID();
+    let str_tid = CFStringGetTypeID();
+
+    static DISK_CACHE: OnceLock<Mutex<Vec<(u32, [u8; 16])>>> = OnceLock::new();
+    let cache = DISK_CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    let mut entries = match cache.lock() {
+        Ok(g) => g,
+        Err(_) => return 0,
+    };
+
+    if entries.is_empty() {
+        // Primary path matches DiskSampler.readBlockStorageCounters(): Statistics live on IOBlockStorageDriver.
+        let matching = IOServiceMatching(b"IOBlockStorageDriver\0".as_ptr());
+        if !matching.is_null() {
+            let mut iter: u32 = 0;
+            if IOServiceGetMatchingServices(K_IO_MAIN_PORT_DEFAULT, matching, &mut iter) == KERN_SUCCESS {
+                let mut nbuf = [0u8; 32];
+                loop {
+                    let drv = IOIteratorNext(iter);
+                    if drv == 0 {
+                        break;
+                    }
+                    let mut kept = false;
+                    let stats = IORegistryEntryCreateCFProperty(drv, k_stats, ptr::null(), 0);
+                    let has_stats = !stats.is_null() && CFGetTypeID(stats) == dict_tid;
+                    if !stats.is_null() {
+                        CFRelease(stats);
+                    }
+                    if has_stats {
+                        let mut children: u32 = 0;
+                        if IORegistryEntryGetChildIterator(drv, b"IOService\0".as_ptr(), &mut children) == KERN_SUCCESS {
+                            loop {
+                                let child = IOIteratorNext(children);
+                                if child == 0 {
+                                    break;
+                                }
+                                let bsd = IORegistryEntryCreateCFProperty(child, k_bsd, ptr::null(), 0);
+                                if !bsd.is_null() {
+                                    if CFGetTypeID(bsd) == str_tid
+                                        && CFStringGetCString(bsd, nbuf.as_mut_ptr(), nbuf.len() as isize, K_CF_STRING_ENCODING_UTF8) != 0
+                                    {
+                                        let len = nbuf.iter().position(|&b| b == 0).unwrap_or(nbuf.len());
+                                        if len <= 15 && is_whole_disk_bsd(&nbuf[..len]) {
+                                            let mut fixed = [0u8; 16];
+                                            fixed[..len].copy_from_slice(&nbuf[..len]);
+                                            entries.push((drv, fixed));
+                                            kept = true;
+                                        }
+                                    }
+                                    CFRelease(bsd);
+                                }
+                                IOObjectRelease(child);
+                                if kept {
+                                    break;
+                                }
+                            }
+                            IOObjectRelease(children);
+                        }
+                    }
+                    if !kept {
+                        IOObjectRelease(drv);
+                    }
+                }
+                IOObjectRelease(iter);
+            }
+        }
+        // Fallback: IOMedia services that carry Statistics directly.
+        if entries.is_empty() {
+            let matching = IOServiceMatching(b"IOMedia\0".as_ptr());
+            if !matching.is_null() {
+                let mut iter: u32 = 0;
+                if IOServiceGetMatchingServices(K_IO_MAIN_PORT_DEFAULT, matching, &mut iter) == KERN_SUCCESS {
+                    let mut nbuf = [0u8; 32];
+                    loop {
+                        let media = IOIteratorNext(iter);
+                        if media == 0 {
+                            break;
+                        }
+                        let stats = IORegistryEntryCreateCFProperty(media, k_stats, ptr::null(), 0);
+                        let has_stats = !stats.is_null() && CFGetTypeID(stats) == dict_tid;
+                        if !stats.is_null() {
+                            CFRelease(stats);
+                        }
+                        let mut kept = false;
+                        if has_stats {
+                            let bsd = IORegistryEntryCreateCFProperty(media, k_bsd, ptr::null(), 0);
+                            if !bsd.is_null() {
+                                if CFGetTypeID(bsd) == str_tid
+                                    && CFStringGetCString(bsd, nbuf.as_mut_ptr(), nbuf.len() as isize, K_CF_STRING_ENCODING_UTF8) != 0
+                                {
+                                    let len = nbuf.iter().position(|&b| b == 0).unwrap_or(nbuf.len());
+                                    if len <= 15 && is_whole_disk_bsd(&nbuf[..len]) {
+                                        let mut fixed = [0u8; 16];
+                                        fixed[..len].copy_from_slice(&nbuf[..len]);
+                                        entries.push((media, fixed));
+                                        kept = true;
+                                    }
+                                }
+                                CFRelease(bsd);
+                            }
+                        }
+                        if !kept {
+                            IOObjectRelease(media);
+                        }
+                    }
+                    IOObjectRelease(iter);
+                }
+            }
+        }
+    }
+
+    let mut written = 0usize;
+    let mut any_stale = false;
+    for &(svc, ref name) in entries.iter() {
+        if written >= cap {
+            break;
+        }
+        let stats = IORegistryEntryCreateCFProperty(svc, k_stats, ptr::null(), 0);
+        if stats.is_null() {
+            any_stale = true;
+            continue;
+        }
+        if CFGetTypeID(stats) == dict_tid {
+            let r = cf_read_u64(stats, k_read, num_tid).unwrap_or(0);
+            let w = cf_read_u64(stats, k_write, num_tid).unwrap_or(0);
+            ptr::copy_nonoverlapping(name.as_ptr(), out_names.add(written * 16), 16);
+            *out_read.add(written) = r;
+            *out_write.add(written) = w;
+            written += 1;
+        }
+        CFRelease(stats);
+    }
+    if any_stale {
+        for (svc, _) in entries.drain(..) {
+            IOObjectRelease(svc);
+        }
+    }
+    written
+}
+
+// MARK: - SmartBattery snapshot (cached `AppleSmartBattery` handle, zero Swift dict bridge)
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct VrsBatterySnapshot {
+    pub adapter_max_watts: f64,
+    pub voltage_mv: i64,
+    pub amperage_ma: i64,
+    pub current_capacity: i64,
+    pub max_capacity: i64,
+    pub cycle_count: i64,
+    pub design_capacity: i64,
+    pub full_charge_capacity: i64,
+    pub present_mask: u32,
+    pub flags: u8, // bit 0 = external_connected, bit 1 = is_charging
+    pub _pad: [u8; 3],
+}
+
+/// Reads key `AppleSmartBattery` fields via direct CoreFoundation lookups
+/// without bridging the full property dictionary into Swift.
+#[no_mangle]
+pub unsafe extern "C" fn vrs_hw_battery_snapshot(out: *mut VrsBatterySnapshot) -> u8 {
+    if out.is_null() {
+        return 0;
+    }
+    static BAT_SVC: OnceLock<Mutex<u32>> = OnceLock::new();
+    let mutex = BAT_SVC.get_or_init(|| Mutex::new(0));
+    let mut svc = match mutex.lock() {
+        Ok(g) => g,
+        Err(_) => return 0,
+    };
+    if *svc == 0 {
+        let matching = IOServiceMatching(b"AppleSmartBattery\0".as_ptr());
+        if matching.is_null() {
+            return 0;
+        }
+        *svc = IOServiceGetMatchingService(K_IO_MAIN_PORT_DEFAULT, matching);
+        if *svc == 0 {
+            return 0;
+        }
+    }
+
+    static K_EXT: OnceLock<StaticCFStr> = OnceLock::new();
+    static K_CHG: OnceLock<StaticCFStr> = OnceLock::new();
+    static K_ADAPTER: OnceLock<StaticCFStr> = OnceLock::new();
+    static K_WATTS: OnceLock<StaticCFStr> = OnceLock::new();
+    static K_VOLT: OnceLock<StaticCFStr> = OnceLock::new();
+    static K_AMP: OnceLock<StaticCFStr> = OnceLock::new();
+    static K_IAMP: OnceLock<StaticCFStr> = OnceLock::new();
+    static K_CUR: OnceLock<StaticCFStr> = OnceLock::new();
+    static K_MAX: OnceLock<StaticCFStr> = OnceLock::new();
+    static K_CYC: OnceLock<StaticCFStr> = OnceLock::new();
+    static K_DES: OnceLock<StaticCFStr> = OnceLock::new();
+    static K_NOM: OnceLock<StaticCFStr> = OnceLock::new();
+    static K_FULL: OnceLock<StaticCFStr> = OnceLock::new();
+    static K_RAWM: OnceLock<StaticCFStr> = OnceLock::new();
+    static K_BDATA: OnceLock<StaticCFStr> = OnceLock::new();
+
+    let bool_tid = CFBooleanGetTypeID();
+    let num_tid = CFNumberGetTypeID();
+    let dict_tid = CFDictionaryGetTypeID();
+
+    let mut snap = VrsBatterySnapshot::default();
+    let ext_p = IORegistryEntryCreateCFProperty(*svc, K_EXT.get_or_init(|| make_static_cf_key(b"ExternalConnected")).0 as *const c_void, ptr::null(), 0);
+    if ext_p.is_null() {
+        IOObjectRelease(*svc);
+        *svc = 0;
+        return 0;
+    }
+    if CFGetTypeID(ext_p) == bool_tid && CFBooleanGetValue(ext_p) != 0 {
+        snap.flags |= 1;
+    }
+    CFRelease(ext_p);
+
+    let chg_p = IORegistryEntryCreateCFProperty(*svc, K_CHG.get_or_init(|| make_static_cf_key(b"IsCharging")).0 as *const c_void, ptr::null(), 0);
+    if !chg_p.is_null() {
+        if CFGetTypeID(chg_p) == bool_tid && CFBooleanGetValue(chg_p) != 0 {
+            snap.flags |= 2;
+        }
+        CFRelease(chg_p);
+    }
+
+    let ad_p = IORegistryEntryCreateCFProperty(*svc, K_ADAPTER.get_or_init(|| make_static_cf_key(b"AdapterDetails")).0 as *const c_void, ptr::null(), 0);
+    if !ad_p.is_null() {
+        if CFGetTypeID(ad_p) == dict_tid {
+            if let Some(w) = cf_read_i64(ad_p, K_WATTS.get_or_init(|| make_static_cf_key(b"Watts")).0 as *const c_void, num_tid) {
+                if w > 0 {
+                    snap.adapter_max_watts = w as f64;
+                    snap.present_mask |= 1 << 0;
+                }
+            }
+        }
+        CFRelease(ad_p);
+    }
+
+    let read_i64_prop = |s: u32, key: *const c_void| -> Option<i64> {
+        let p = IORegistryEntryCreateCFProperty(s, key, ptr::null(), 0);
+        if p.is_null() {
+            return None;
+        }
+        let res = if CFGetTypeID(p) == num_tid {
+            let mut iv: i64 = 0;
+            if CFNumberGetValue(p, K_CF_NUMBER_SINT64_TYPE, &mut iv as *mut i64 as *mut c_void) != 0 {
+                Some(iv)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        CFRelease(p);
+        res
+    };
+
+    if let Some(v) = read_i64_prop(*svc, K_VOLT.get_or_init(|| make_static_cf_key(b"Voltage")).0 as *const c_void) {
+        snap.voltage_mv = v;
+        snap.present_mask |= 1 << 1;
+    }
+    if let Some(a) = read_i64_prop(*svc, K_AMP.get_or_init(|| make_static_cf_key(b"Amperage")).0 as *const c_void)
+        .or_else(|| read_i64_prop(*svc, K_IAMP.get_or_init(|| make_static_cf_key(b"InstantAmperage")).0 as *const c_void))
+    {
+        snap.amperage_ma = a;
+        snap.present_mask |= 1 << 2;
+    }
+    if let Some(c) = read_i64_prop(*svc, K_CUR.get_or_init(|| make_static_cf_key(b"CurrentCapacity")).0 as *const c_void) {
+        snap.current_capacity = c;
+        snap.present_mask |= 1 << 3;
+    }
+    if let Some(m) = read_i64_prop(*svc, K_MAX.get_or_init(|| make_static_cf_key(b"MaxCapacity")).0 as *const c_void) {
+        snap.max_capacity = m;
+        snap.present_mask |= 1 << 4;
+    }
+    if let Some(cyc) = read_i64_prop(*svc, K_CYC.get_or_init(|| make_static_cf_key(b"CycleCount")).0 as *const c_void) {
+        snap.cycle_count = cyc;
+        snap.present_mask |= 1 << 5;
+    }
+    let k_des = K_DES.get_or_init(|| make_static_cf_key(b"DesignCapacity")).0 as *const c_void;
+    let k_nom = K_NOM.get_or_init(|| make_static_cf_key(b"NominalChargeCapacity")).0 as *const c_void;
+    let k_full = K_FULL.get_or_init(|| make_static_cf_key(b"FullChargeCapacity")).0 as *const c_void;
+    let k_rawm = K_RAWM.get_or_init(|| make_static_cf_key(b"AppleRawMaxCapacity")).0 as *const c_void;
+    let mut bdata: *const c_void = ptr::null();
+    let design = read_i64_prop(*svc, k_des).or_else(|| {
+        bdata = IORegistryEntryCreateCFProperty(*svc, K_BDATA.get_or_init(|| make_static_cf_key(b"BatteryData")).0 as *const c_void, ptr::null(), 0);
+        if !bdata.is_null() && CFGetTypeID(bdata) == dict_tid { cf_read_i64(bdata, k_des, num_tid) } else { None }
+    });
+    if let Some(d) = design {
+        snap.design_capacity = d;
+        snap.present_mask |= 1 << 6;
+    }
+    let full = read_i64_prop(*svc, k_nom)
+        .or_else(|| read_i64_prop(*svc, k_full))
+        .or_else(|| read_i64_prop(*svc, k_rawm))
+        .or_else(|| {
+            if bdata.is_null() {
+                bdata = IORegistryEntryCreateCFProperty(*svc, K_BDATA.get_or_init(|| make_static_cf_key(b"BatteryData")).0 as *const c_void, ptr::null(), 0);
+            }
+            if !bdata.is_null() && CFGetTypeID(bdata) == dict_tid {
+                cf_read_i64(bdata, k_nom, num_tid).or_else(|| cf_read_i64(bdata, k_full, num_tid))
+            } else {
+                None
+            }
+        });
+    if !bdata.is_null() {
+        CFRelease(bdata);
+    }
+    if let Some(fc) = full {
+        snap.full_charge_capacity = fc;
+        snap.present_mask |= 1 << 7;
+    }
+    let _ = cf_read_bool;
+    *out = snap;
+    1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -653,6 +1126,22 @@ mod tests {
 
             assert_eq!(parse_creator_pid(b"pid 437, WindowServer"), Some(437));
             assert_eq!(parse_creator_pid(b"bad"), None);
+
+            let mut net_names = [0u8; 64 * 16];
+            let mut net_rx = [0u64; 64];
+            let mut net_tx = [0u64; 64];
+            let nn = vrs_hw_net_counters(net_names.as_mut_ptr(), net_rx.as_mut_ptr(), net_tx.as_mut_ptr(), 64);
+            assert!(nn > 0);
+
+            let mut d_names = [0u8; 16 * 16];
+            let mut d_r = [0u64; 16];
+            let mut d_w = [0u64; 16];
+            let dn = vrs_hw_disk_io_counters(d_names.as_mut_ptr(), d_r.as_mut_ptr(), d_w.as_mut_ptr(), 16);
+            assert!(dn > 0);
+
+            let mut bat = VrsBatterySnapshot::default();
+            let bok = vrs_hw_battery_snapshot(&mut bat);
+            assert!(bok == 0 || bok == 1);
         }
     }
 }

@@ -4,6 +4,7 @@
 import Darwin
 import Foundation
 import IOKit
+import VorssaintRustCore
 
 final class DiskSampler {
     private struct DiskMetadata {
@@ -302,6 +303,32 @@ final class DiskSampler {
     }
 
     static func readCounters() -> [String: DiskIOCounters] {
+        let cap = 32
+        var names = [UInt8](repeating: 0, count: cap * 16)
+        var reads = [UInt64](repeating: 0, count: cap)
+        var writes = [UInt64](repeating: 0, count: cap)
+        let count = names.withUnsafeMutableBufferPointer { nb in
+            reads.withUnsafeMutableBufferPointer { rb in
+                writes.withUnsafeMutableBufferPointer { wb in
+                    vrs_hw_disk_io_counters(nb.baseAddress, rb.baseAddress, wb.baseAddress, cap)
+                }
+            }
+        }
+        if count > 0 {
+            var result: [String: DiskIOCounters] = [:]
+            result.reserveCapacity(count)
+            for i in 0..<count {
+                let base = i * 16
+                var len = 0
+                while len < 16 && names[base + len] != 0 { len += 1 }
+                guard len > 0 else { continue }
+                let bsdName = String(decoding: names[base..<(base + len)], as: UTF8.self)
+                if result[bsdName] == nil {
+                    result[bsdName] = DiskIOCounters(read: reads[i], written: writes[i])
+                }
+            }
+            if !result.isEmpty { return result }
+        }
         var counters = readBlockStorageCounters()
         for (key, value) in readMediaCounters() where counters[key] == nil {
             counters[key] = value

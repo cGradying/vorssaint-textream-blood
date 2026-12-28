@@ -98,6 +98,49 @@ pub fn metric_cpu_delta(prev_busy: u64, prev_total: u64, cur_busy: u64, cur_tota
     if r < 0.0f64 { 0.0f64 } else if r > 1.0f64 { 1.0f64 } else { r }
 }
 
+/// Computes per-cluster CPU load summary in one Blood pass.
+/// `cluster_ids[i]`: `0` = Super/Performance, `1` = Efficiency.
+/// Negative `usage[i]` values are ignored as missing/baseline.
+/// Writes `[super_avg, eff_avg, peak_core, active_cores, total_avg]` into `out_stats[0..5]`.
+@export("vcore_metric_cpu_core_summary")
+pub fn metric_cpu_core_summary(usage: [f64], cluster_ids: [u8], mut out_stats: [f64]) -> u8 {
+    let n = usage.len();
+    if n == 0u64 || cluster_ids.len() < n || out_stats.len() < 5u64 { return 0u8 }
+    let s_sum = 0.0f64;
+    let s_cnt = 0u64;
+    let e_sum = 0.0f64;
+    let e_cnt = 0u64;
+    let t_sum = 0.0f64;
+    let t_cnt = 0u64;
+    let peak = -1.0f64;
+    let active = 0u64;
+    let i = 0u64;
+    while i < n {
+        let v = usage[i];
+        if v >= 0.0f64 {
+            t_sum += v;
+            t_cnt += 1u64;
+            if v > peak { peak = v; }
+            if v >= 0.05f64 { active += 1u64; }
+            if cluster_ids[i] == 0u8 {
+                s_sum += v;
+                s_cnt += 1u64;
+            } else {
+                e_sum += v;
+                e_cnt += 1u64;
+            }
+        }
+        i += 1u64;
+    }
+    if t_cnt == 0u64 { return 0u8 }
+    out_stats[0u64] = if s_cnt > 0u64 { s_sum / s_cnt.to_f64() } else { -1.0f64 };
+    out_stats[1u64] = if e_cnt > 0u64 { e_sum / e_cnt.to_f64() } else { -1.0f64 };
+    out_stats[2u64] = peak;
+    out_stats[3u64] = active.to_f64();
+    out_stats[4u64] = t_sum / t_cnt.to_f64();
+    1u8
+}
+
 /// Single-pass chart summary statistics: writes `[min, max, avg, last]` into `out_stats[0..4]`.
 @export("vcore_chart_stats")
 pub fn chart_stats(values: [f64], mut out_stats: [f64]) -> u8 {
@@ -292,4 +335,10 @@ test "metric memory math, scaling, and vad" {
     let ys: [f64; 6] = [0.0f64; 6]
     let count = chart_build_points(series, 1.0f64, 1u8, 100.0f64, 0.0f64, 40.0f64, 6u64, mut xs, mut ys)
     assert count == 6u64 && xs[0u64] == 0.0f64 && xs[count - 1u64] == 100.0f64
+
+    let c_use: [f64; 4] = [0.4f64, 0.6f64, 0.1f64, 0.2f64]
+    let c_ids: [u8; 4] = [0u8, 0u8, 1u8, 1u8]
+    let c_out: [f64; 5] = [0.0f64; 5]
+    assert metric_cpu_core_summary(c_use, c_ids, mut c_out) == 1u8
+    assert c_out[0u64] == 0.5f64 && c_out[2u64] == 0.6f64 && c_out[3u64] == 4.0f64
 }

@@ -126,12 +126,14 @@ struct MonitorSettings: View {
                                    selected: appearance == .values) { metricAppearance = "values" }
                 MenuBarStyleChoice(appearance: .bars, title: appearanceStrings.bars,
                                    selected: appearance == .bars) { metricAppearance = "bars" }
+                MenuBarStyleChoice(appearance: .arch, title: "Arch",
+                                   selected: appearance == .arch) { metricAppearance = "arch" }
             }
             Text(appearanceStrings.caption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if appearance == .bars {
+            if appearance == .bars || appearance == .arch {
                 MenuBarUsageBarSettings(strings: appearanceStrings)
             } else {
                 SettingsRow(symbol: "thermometer.medium", title: l10n.s.monitorCombineTemperatures,
@@ -317,7 +319,48 @@ private struct MenuBarStyleChoice: View {
                 bar(label: "CPU", fraction: 0.42)
                 bar(label: "RAM", fraction: 0.61)
             }
+        case .arch:
+            HStack(spacing: 6) {
+                archPill(label: "CPU", pct: "42%", cores: [0.6, 0.4, 0.8, 0.5, 0.2, 0.3, 0.1, 0.2, 0.1, 0.2])
+                archPill(label: "RAM", pct: "61%", cores: [])
+            }
         }
+    }
+
+    private func archPill(label: String, pct: String, cores: [CGFloat]) -> some View {
+        let normalHex = MenuBarUsageBarSupport.currentColorHex(for: .normal)
+        let normal = MenuBarUsageBarSupport.rgb(for: normalHex, fallback: MenuBarUsageBarSupport.defaultNormalColor)
+        let tint = Color(red: normal.red, green: normal.green, blue: normal.blue)
+        return HStack(spacing: 3) {
+            Text(label)
+                .font(.system(size: 7.2, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.72))
+            if !cores.isEmpty {
+                HStack(spacing: 1) {
+                    ForEach(0..<cores.count, id: \.self) { i in
+                        RoundedRectangle(cornerRadius: 0.6)
+                            .fill(tint)
+                            .frame(width: 1.8, height: max(2, 11 * cores[i]))
+                            .frame(height: 11, alignment: .bottom)
+                    }
+                }
+            } else {
+                HStack(spacing: 1) {
+                    ForEach(0..<5, id: \.self) { s in
+                        RoundedRectangle(cornerRadius: 0.6)
+                            .fill(s < 3 ? tint : Color.white.opacity(0.18))
+                            .frame(width: 2.5, height: 8)
+                    }
+                }
+            }
+            Text(pct)
+                .font(.system(size: 8.2, weight: .semibold, design: .monospaced))
+                .foregroundStyle(tint)
+        }
+        .padding(.horizontal, 4.5)
+        .padding(.vertical, 3)
+        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6))
     }
 
     private func block(label: String, value: String) -> some View {

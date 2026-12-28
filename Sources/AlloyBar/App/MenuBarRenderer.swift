@@ -200,6 +200,8 @@ enum MenuBarSegment {
     case metricBlock(label: String, value: String, minimumValue: String, style: MenuBarBlockStyle,
                      pressure: MemoryPressure?, warning: BatteryWarning = .none)
     case usageBarBlock(label: String, fraction: Double?, style: MenuBarBlockStyle, pressure: MemoryPressure?)
+    case archBlock(label: String, fraction: Double?, coreUsage: [Double?] = [], superCount: Int = 0,
+                   style: MenuBarBlockStyle, pressure: MemoryPressure?)
     case networkBlock(down: String, up: String, style: MenuBarBlockStyle)
     case diskActivityBlock(read: String, write: String, style: MenuBarBlockStyle)
     case batteryBlock(percent: Int, isCharging: Bool, externalConnected: Bool,
@@ -344,6 +346,7 @@ enum MenuBarRenderer {
         var groups: [[MenuBarSegment]] = []
         let appearance = MenuBarMetricAppearance.current
         let usesBars = appearance == .bars
+        let usesArch = appearance == .arch
         let combineTemperatures = appearance.allowsCombinedTemperatures
             && UserDefaults.standard.bool(forKey: DefaultsKey.menuBarCombineTemperatures)
         let enabled = Set(metrics)
@@ -389,7 +392,19 @@ enum MenuBarRenderer {
                     break
                 }
                 if let usage = snapshot.cpuUsage {
-                    if usesBars {
+                    if usesArch {
+                        let coreGroups = CPUCoreTopology.groups(for: snapshot.cpuCoreUsage.count)
+                        let superCount = coreGroups.first.map {
+                            let lower = $0.name.lowercased()
+                            return (lower == "super" || lower == "performance") ? $0.indices.count : 0
+                        } ?? 0
+                        groups.append([.archBlock(label: "CPU",
+                                                  fraction: usage,
+                                                  coreUsage: snapshot.cpuCoreUsage,
+                                                  superCount: superCount,
+                                                  style: style,
+                                                  pressure: nil)])
+                    } else if usesBars {
                         groups.append([.usageBarBlock(label: "CPU",
                                                       fraction: usage,
                                                       style: style,
@@ -438,7 +453,12 @@ enum MenuBarRenderer {
                     break
                 }
                 if let usage = snapshot.gpuUsage {
-                    if usesBars {
+                    if usesArch {
+                        groups.append([.archBlock(label: "GPU",
+                                                  fraction: usage,
+                                                  style: style,
+                                                  pressure: nil)])
+                    } else if usesBars {
                         groups.append([.usageBarBlock(label: "GPU",
                                                       fraction: usage,
                                                       style: style,
@@ -454,7 +474,13 @@ enum MenuBarRenderer {
             case .memory:
                 let memoryStyle = MemoryMenuBarStyle.current
                 let memoryValue = MonitorMemoryMetric.current.value(in: snapshot)
-                if usesBars {
+                if usesArch {
+                    groups.append([.archBlock(label: "RAM",
+                                              fraction: MenuBarUsageBarSupport.memoryFraction(used: memoryValue,
+                                                                                              total: snapshot.memoryTotal),
+                                              style: style,
+                                              pressure: memoryStyle.showsDot ? snapshot.memoryPressure : nil)])
+                } else if usesBars {
                     groups.append([.usageBarBlock(label: "RAM",
                                                   fraction: MenuBarUsageBarSupport.memoryFraction(used: memoryValue,
                                                                                                   total: snapshot.memoryTotal),
@@ -479,7 +505,12 @@ enum MenuBarRenderer {
             case .diskUsage:
                 if let disk = primaryDisk(from: snapshot.disk) {
                     let diskStyle = DiskMenuBarStyle.current
-                    if usesBars && diskStyle.showsPercentage {
+                    if usesArch && diskStyle.showsPercentage {
+                        groups.append([.archBlock(label: "DSK",
+                                                  fraction: disk.usedFraction,
+                                                  style: style,
+                                                  pressure: nil)])
+                    } else if usesBars && diskStyle.showsPercentage {
                         groups.append([.usageBarBlock(label: "DSK",
                                                       fraction: disk.usedFraction,
                                                       style: style,
@@ -741,6 +772,13 @@ enum MenuBarRenderer {
                                                       fraction: fraction,
                                                       style: style,
                                                       pressure: pressure))
+            case let .archBlock(label, fraction, coreUsage, superCount, style, pressure):
+                result.append(archBlockAttachment(label: label,
+                                                  fraction: fraction,
+                                                  coreUsage: coreUsage,
+                                                  superCount: superCount,
+                                                  style: style,
+                                                  pressure: pressure))
             case let .networkBlock(down, up, style):
                 result.append(networkBlockAttachment(down: down, up: up, style: style))
             case let .diskActivityBlock(read, write, style):
@@ -925,6 +963,156 @@ enum MenuBarRenderer {
             }
             (value as NSString).draw(at: NSPoint(x: valueX, y: style == .readable ? -0.4 : -0.8),
                                      withAttributes: valueAttrs)
+            return true
+        }
+        image.isTemplate = false
+        blockImageCache.setObject(image, forKey: cacheKey, cost: blockImageCost(image))
+        return image
+    }
+
+    private static func archBlockAttachment(label: String,
+                                            fraction: Double?,
+                                            coreUsage: [Double?],
+                                            superCount: Int,
+                                            style: MenuBarBlockStyle,
+                                            pressure: MemoryPressure?) -> NSAttributedString {
+        let image = archBlockImage(label: label,
+                                   fraction: fraction,
+                                   coreUsage: coreUsage,
+                                   superCount: superCount,
+                                   style: style,
+                                   pressure: pressure)
+        let attachment = NSTextAttachment()
+        attachment.image = image
+        attachment.bounds = NSRect(origin: NSPoint(x: 0, y: style == .readable ? -5.0 : -4.4),
+                                   size: image.size)
+        return NSAttributedString(attachment: attachment)
+    }
+
+    /// Arch Linux / Waybar / btop-inspired menu bar pill tailored to Retina displays.
+    /// CPU displays live per-core bars split into Super/Performance and Efficiency
+    /// clusters when available; other metrics show a crisp 6-segment LED bar.
+    private static func archBlockImage(label: String,
+                                       fraction: Double?,
+                                       coreUsage: [Double?],
+                                       superCount: Int,
+                                       style: MenuBarBlockStyle,
+                                       pressure: MemoryPressure?) -> NSImage {
+        let clamped = fraction.map(MenuBarUsageBarSupport.clampedFraction)
+        let pctValue = clamped.map { Int(($0 * 100).rounded()) }
+        let pctText = pctValue.map { "\($0)%" } ?? "--"
+        let hasCores = label == "CPU" && coreUsage.count >= 2 && coreUsage.contains { $0 != nil }
+        let normalHex = MenuBarUsageBarSupport.currentColorHex(for: .normal)
+        let elevatedHex = MenuBarUsageBarSupport.currentColorHex(for: .elevated)
+        let criticalHex = MenuBarUsageBarSupport.currentColorHex(for: .critical)
+        let levelHex = clamped.map {
+            MenuBarUsageBarSupport.currentColorHex(for: MenuBarUsageBarSupport.currentLevel(for: $0))
+        } ?? "missing"
+        let quantizedCores: [Int] = hasCores ? coreUsage.prefix(16).map { val in
+            guard let val else { return -1 }
+            return max(0, min(6, Int((MenuBarUsageBarSupport.clampedFraction(val) * 6).rounded())))
+        } : []
+        let pressureKey = pressure.map(String.init(describing:)) ?? "none"
+        let cacheKey = "arch|\(label)|\(pctText)|\(levelHex)|\(normalHex)|\(elevatedHex)|\(criticalHex)|\(quantizedCores.map(String.init).joined(separator: ","))|\(superCount)|\(style)|\(pressureKey)" as NSString
+        if let cached = blockImageCache.object(forKey: cacheKey) { return cached }
+
+        let height: CGFloat = style == .readable ? 18 : 16
+        let padX: CGFloat = 5
+        let gap: CGFloat = 3.5
+        let labelFont = NSFont.monospacedSystemFont(ofSize: style == .readable ? 8.2 : 7.6, weight: .bold)
+        let valueFont = NSFont.monospacedDigitSystemFont(ofSize: style == .readable ? 9.5 : 8.8, weight: .semibold)
+        let labelAttrs: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: NSColor.white.withAlphaComponent(0.72)]
+        let valueColor = clamped == nil ? NSColor.white.withAlphaComponent(0.55) : usageBarColor(hex: levelHex)
+        let valueAttrs: [NSAttributedString.Key: Any] = [.font: valueFont, .foregroundColor: valueColor]
+        let labelSize = (label as NSString).size(withAttributes: labelAttrs)
+        let valueReserve = ("100%" as NSString).size(withAttributes: [.font: valueFont]).width
+        let valueSize = (pctText as NSString).size(withAttributes: [.font: valueFont])
+        let dotDiameter: CGFloat = pressure == nil ? 0 : 4.5
+        let dotGap: CGFloat = pressure == nil ? 0 : 2.5
+
+        let coreBarW: CGFloat = 2.0
+        let coreBarGap: CGFloat = 1.0
+        let clusterGap: CGFloat = (superCount > 0 && superCount < quantizedCores.count) ? 2.5 : 0
+        let segCount = 6
+        let segW: CGFloat = 3.0
+        let segGap: CGFloat = 1.0
+        let meterW: CGFloat = hasCores
+            ? CGFloat(quantizedCores.count) * coreBarW + CGFloat(max(0, quantizedCores.count - 1)) * coreBarGap + clusterGap
+            : CGFloat(segCount) * segW + CGFloat(segCount - 1) * segGap
+
+        let totalW = ceil(padX * 2 + labelSize.width + gap + dotDiameter + dotGap + meterW + gap + valueReserve)
+        let size = NSSize(width: totalW, height: height)
+
+        let image = NSImage(size: size, flipped: false) { _ in
+            let pillRect = NSRect(x: 0.5, y: 0.5, width: size.width - 1, height: size.height - 1)
+            let pill = NSBezierPath(roundedRect: pillRect, xRadius: 4.0, yRadius: 4.0)
+            NSColor(srgbRed: 0.06, green: 0.08, blue: 0.09, alpha: 0.78).setFill()
+            pill.fill()
+
+            let borderColor: NSColor = {
+                guard let c = clamped else { return NSColor.white.withAlphaComponent(0.18) }
+                let lvl = MenuBarUsageBarSupport.currentLevel(for: c)
+                return lvl == .normal ? NSColor.white.withAlphaComponent(0.20) : usageBarColor(hex: levelHex).withAlphaComponent(0.70)
+            }()
+            borderColor.setStroke()
+            pill.lineWidth = 0.85
+            pill.stroke()
+
+            var x = padX
+            let labelY = (height - labelSize.height) / 2
+            (label as NSString).draw(at: NSPoint(x: x, y: labelY), withAttributes: labelAttrs)
+            x += labelSize.width + gap
+
+            if let pressure {
+                let dotRect = NSRect(x: x, y: (height - dotDiameter) / 2, width: dotDiameter, height: dotDiameter)
+                nsColor(for: pressure).setFill()
+                NSBezierPath(ovalIn: dotRect).fill()
+                x += dotDiameter + dotGap
+            }
+
+            if hasCores {
+                let maxBarH: CGFloat = height - 6
+                let baseY: CGFloat = 3.0
+                for (i, q) in quantizedCores.enumerated() {
+                    if superCount > 0 && i == superCount && clusterGap > 0 {
+                        let sepX = x + 0.5
+                        NSColor.white.withAlphaComponent(0.22).setFill()
+                        NSRect(x: sepX, y: baseY + 1, width: 0.8, height: maxBarH - 2).fill()
+                        x += clusterGap
+                    }
+                    let isSuper = superCount > 0 && i < superCount
+                    let trackH = isSuper ? maxBarH : (maxBarH - 1.5)
+                    NSColor.white.withAlphaComponent(0.14).setFill()
+                    NSBezierPath(roundedRect: NSRect(x: x, y: baseY, width: coreBarW, height: trackH),
+                                 xRadius: 0.7, yRadius: 0.7).fill()
+                    if q > 0 {
+                        let fillH = max(1.5, trackH * CGFloat(q) / 6.0)
+                        let coreFrac = Double(q) / 6.0
+                        let hex = MenuBarUsageBarSupport.currentColorHex(for: MenuBarUsageBarSupport.currentLevel(for: coreFrac))
+                        usageBarColor(hex: hex).setFill()
+                        NSBezierPath(roundedRect: NSRect(x: x, y: baseY, width: coreBarW, height: fillH),
+                                     xRadius: 0.7, yRadius: 0.7).fill()
+                    }
+                    x += coreBarW + coreBarGap
+                }
+                x -= coreBarGap
+                x += gap
+            } else {
+                let segH: CGFloat = height - 8
+                let segY: CGFloat = 4.0
+                let lit = clamped.map { Int(($0 * Double(segCount)).rounded()) } ?? 0
+                let activeColor = usageBarColor(hex: levelHex)
+                for s in 0..<segCount {
+                    let rect = NSRect(x: x + CGFloat(s) * (segW + segGap), y: segY, width: segW, height: segH)
+                    (s < lit ? activeColor : NSColor.white.withAlphaComponent(0.16)).setFill()
+                    NSBezierPath(roundedRect: rect, xRadius: 0.8, yRadius: 0.8).fill()
+                }
+                x += meterW + gap
+            }
+
+            let valueX = x + max(0, valueReserve - valueSize.width)
+            let valueY = (height - valueSize.height) / 2
+            (pctText as NSString).draw(at: NSPoint(x: valueX, y: valueY), withAttributes: valueAttrs)
             return true
         }
         image.isTemplate = false

@@ -4,6 +4,7 @@
 import Foundation
 import IOKit
 import IOKit.ps
+import VorssaintRustCore
 
 /// One power reading. Every field is optional: a Mac mini has no battery, a
 /// desktop may expose no SMC power key, so the UI shows only what is real.
@@ -92,52 +93,84 @@ final class PowerSampler {
             }
         }
 
-        let props = batteryProperties()
-        if let props {
-            reading.externalConnected = (props["ExternalConnected"] as? Bool) ?? false
-            if let adapter = props["AdapterDetails"] as? [String: Any],
-               let rated = adapter["Watts"] as? Int, rated > 0 {
-                reading.adapterMaxWatts = Double(rated)
+        // Fast path: read AppleSmartBattery directly via cached IOKit handle in Rust
+        // (avoids bridging the full property dictionary into Swift every tick).
+        var fast = VrsBatterySnapshot()
+        let gotFast = vrs_hw_battery_snapshot(&fast) == 1
+        if gotFast {
+            reading.externalConnected = (fast.flags & 1) != 0
+            if (fast.present_mask & (1 << 0)) != 0, fast.adapter_max_watts > 0 {
+                reading.adapterMaxWatts = fast.adapter_max_watts
             }
-        }
-        if Self.hasInternalBattery, let props {
-            reading.hasBattery = true
-            reading.isCharging = (props["IsCharging"] as? Bool) ?? false
-            reading.timeRemainingSeconds = BatteryTimeSupport.remainingSeconds(
-                timeToEmptyMinutes: timeToEmptyMinutes(),
-                externalConnected: reading.externalConnected,
-                isCharging: reading.isCharging)
-
-            let voltageMv = (props["Voltage"] as? Int) ?? 0
-            let amperageMa = (props["Amperage"] as? Int) ?? (props["InstantAmperage"] as? Int) ?? 0
-            if voltageMv > 0, amperageMa != 0 {
-                // Power = V x I, signed by the amperage (negative while discharging).
-                reading.batteryWatts = (Double(voltageMv) / 1000.0) * (Double(amperageMa) / 1000.0)
-            }
-
-            if let capacity = props["CurrentCapacity"] as? Int,
-               let maxCapacity = props["MaxCapacity"] as? Int, maxCapacity > 0 {
-                reading.chargePercent = Int((Double(capacity) / Double(maxCapacity) * 100).rounded())
-            }
-            if let cycles = props["CycleCount"] as? Int { reading.cycleCount = cycles }
-            if let design = batteryInt("DesignCapacity", in: props), design > 0 {
-                // Fallback estimate from IORegistry: a full-charge capacity over
-                // design. NominalChargeCapacity is the smoothed value (closest of
-                // the raw fields); fall back to AppleRawMaxCapacity when absent.
-                let fullCharge = batteryInt("NominalChargeCapacity", in: props)
-                    ?? batteryInt("FullChargeCapacity", in: props)
-                    ?? batteryInt("AppleRawMaxCapacity", in: props)
-                if let fullCharge, fullCharge > 0 {
-                    reading.healthPercent = min(100, Double(fullCharge) / Double(design) * 100)
+            if Self.hasInternalBattery {
+                reading.hasBattery = true
+                reading.isCharging = (fast.flags & 2) != 0
+                if !reading.externalConnected && !reading.isCharging {
+                    reading.timeRemainingSeconds = BatteryTimeSupport.remainingSeconds(
+                        timeToEmptyMinutes: timeToEmptyMinutes(),
+                        externalConnected: false,
+                        isCharging: false)
+                }
+                let voltageMv = (fast.present_mask & (1 << 1)) != 0 ? fast.voltage_mv : 0
+                let amperageMa = (fast.present_mask & (1 << 2)) != 0 ? fast.amperage_ma : 0
+                if voltageMv > 0, amperageMa != 0 {
+                    reading.batteryWatts = (Double(voltageMv) / 1000.0) * (Double(amperageMa) / 1000.0)
+                }
+                if (fast.present_mask & (1 << 3)) != 0, (fast.present_mask & (1 << 4)) != 0, fast.max_capacity > 0 {
+                    reading.chargePercent = Int((Double(fast.current_capacity) / Double(fast.max_capacity) * 100).rounded())
+                }
+                if (fast.present_mask & (1 << 5)) != 0 { reading.cycleCount = Int(fast.cycle_count) }
+                if (fast.present_mask & (1 << 6)) != 0, fast.design_capacity > 0,
+                   (fast.present_mask & (1 << 7)) != 0, fast.full_charge_capacity > 0 {
+                    reading.healthPercent = min(100, Double(fast.full_charge_capacity) / Double(fast.design_capacity) * 100)
+                }
+                MaxCapacityProbe.shared.refreshIfStale()
+                if let exact = MaxCapacityProbe.shared.percent {
+                    reading.healthPercent = Double(exact)
                 }
             }
-            // Prefer the exact "Maximum Capacity" macOS shows in System Information
-            // (a smoothed value no raw ratio reproduces). Cached + off the hot path;
-            // the ratio above stands in until the first reading lands or when macOS
-            // doesn't expose the field.
-            MaxCapacityProbe.shared.refreshIfStale()
-            if let exact = MaxCapacityProbe.shared.percent {
-                reading.healthPercent = Double(exact)
+        } else {
+            let props = batteryProperties()
+            if let props {
+                reading.externalConnected = (props["ExternalConnected"] as? Bool) ?? false
+                if let adapter = props["AdapterDetails"] as? [String: Any],
+                   let rated = adapter["Watts"] as? Int, rated > 0 {
+                    reading.adapterMaxWatts = Double(rated)
+                }
+            }
+            if Self.hasInternalBattery, let props {
+                reading.hasBattery = true
+                reading.isCharging = (props["IsCharging"] as? Bool) ?? false
+                if !reading.externalConnected && !reading.isCharging {
+                    reading.timeRemainingSeconds = BatteryTimeSupport.remainingSeconds(
+                        timeToEmptyMinutes: timeToEmptyMinutes(),
+                        externalConnected: false,
+                        isCharging: false)
+                }
+
+                let voltageMv = (props["Voltage"] as? Int) ?? 0
+                let amperageMa = (props["Amperage"] as? Int) ?? (props["InstantAmperage"] as? Int) ?? 0
+                if voltageMv > 0, amperageMa != 0 {
+                    reading.batteryWatts = (Double(voltageMv) / 1000.0) * (Double(amperageMa) / 1000.0)
+                }
+
+                if let capacity = props["CurrentCapacity"] as? Int,
+                   let maxCapacity = props["MaxCapacity"] as? Int, maxCapacity > 0 {
+                    reading.chargePercent = Int((Double(capacity) / Double(maxCapacity) * 100).rounded())
+                }
+                if let cycles = props["CycleCount"] as? Int { reading.cycleCount = cycles }
+                if let design = batteryInt("DesignCapacity", in: props), design > 0 {
+                    let fullCharge = batteryInt("NominalChargeCapacity", in: props)
+                        ?? batteryInt("FullChargeCapacity", in: props)
+                        ?? batteryInt("AppleRawMaxCapacity", in: props)
+                    if let fullCharge, fullCharge > 0 {
+                        reading.healthPercent = min(100, Double(fullCharge) / Double(design) * 100)
+                    }
+                }
+                MaxCapacityProbe.shared.refreshIfStale()
+                if let exact = MaxCapacityProbe.shared.percent {
+                    reading.healthPercent = Double(exact)
+                }
             }
         }
 

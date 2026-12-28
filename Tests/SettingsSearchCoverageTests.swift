@@ -34,7 +34,7 @@ enum SettingsSearchCoverageTests {
     ]
 
     static func run(_ suite: TestSuite) {
-        let resolver = Resolver(sourceRoot: "Sources/Vorssaint")
+        let resolver = Resolver(sourceRoot: "Sources/AlloyBar")
         var indexed = Set<String>()
         for source in searchSources {
             let words = (try? String(contentsOfFile: source.path, encoding: .utf8)).flatMap {

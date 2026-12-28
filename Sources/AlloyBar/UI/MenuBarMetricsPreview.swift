@@ -172,6 +172,11 @@ struct MenuBarMetricsPreview: View {
                           fraction: fraction,
                           style: style,
                           pressure: pressure)
+        case let .archBlock(label, fraction, _, _, _, pressure):
+            usageBarBlock(label: label,
+                          fraction: fraction,
+                          style: .dense,
+                          pressure: pressure)
         case let .networkBlock(down, up, style):
             let rows = networkUploadFirst ? [("↑", up), ("↓", down)] : [("↓", down), ("↑", up)]
             VStack(alignment: .trailing, spacing: -0.6) {

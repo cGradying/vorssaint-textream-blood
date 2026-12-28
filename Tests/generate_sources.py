@@ -2321,6 +2321,7 @@ def main():
     if not switch or not battery_case or not next_case:
         raise ValueError("Expected the battery branch in blockSegments")
     for line in ["        let usesBars = appearance == .bars\n",
+                 "        let usesArch = appearance == .arch\n",
                  "        var renderedCPU = false\n", "        var renderedGPU = false\n"]:
         if line not in prefix:
             raise ValueError("Expected the unrelated activity state in blockSegments")
@@ -2333,6 +2334,11 @@ def main():
         raise ValueError("Expected the battery warning's power connection")
     battery_warning = battery_warning.replace(connection, connection[:-1] + ", in: ReviewDefaults.current)")
     spacing = "Sources/AlloyBar/App/MenuBarSpacingSupport.swift"
+    attr_fn = declaration(renderer, "    static func attributed(")
+    attr_fn = attr_fn.replace(
+        "            case let .archBlock(label, fraction, coreUsage, superCount, style, pressure):\n                result.append(archBlockAttachment(label: label,\n                                                  fraction: fraction,\n                                                  coreUsage: coreUsage,\n                                                  superCount: superCount,\n                                                  style: style,\n                                                  pressure: pressure))\n",
+        "            case .archBlock:\n                break\n"
+    )
     write("MenuBarBatteryWarning.swift", "import AppKit\nextension MenuBarBatteryWarningTests {\n"
           + declaration("Sources/AlloyBar/Services/SystemMonitor/SystemMonitor.swift", "enum MemoryPressure {")
           + declaration("Sources/AlloyBar/Services/Metrics/PowerSampler.swift", "struct PowerReading {")
@@ -2343,7 +2349,7 @@ def main():
           + "}\nextension MenuBarBatteryWarningTests.Renderer {\n"
           + (battery_segments + battery_warning).replace("private static", "static")
               .replace("UserDefaults.standard", "ReviewDefaults.current!")
-          + "".join(declaration(renderer, prefix).replace("private static", "static")
+          + "".join((attr_fn if prefix == "    static func attributed(" else declaration(renderer, prefix)).replace("private static", "static")
                     .replace("UserDefaults.standard", "ReviewDefaults.current!") for prefix in [
                         "    static func attributed(", "    private static func metricBlockAttachment(",
                         "    private static func metricBlockImage(", "    private static func batteryBlockAttachment(",

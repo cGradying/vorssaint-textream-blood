@@ -4,6 +4,7 @@
 import Darwin
 import Foundation
 import SystemConfiguration
+import VorssaintRustCore
 
 /// One network reading: instantaneous speed plus session totals.
 struct NetworkReading {
@@ -94,44 +95,30 @@ final class NetworkSampler {
         total = addition.overflow ? UInt64.max : addition.partialValue
     }
 
-    /// Sums received/sent bytes across the physical interfaces via the routing
-    /// socket (`NET_RT_IFLIST2`), which reports 64-bit counters in `if_data64` —
-    /// unlike `getifaddrs`, whose 32-bit counters wrap and corrupt totals.
+    /// Sums received/sent bytes across physical interfaces via Rust
+    /// `NET_RT_IFLIST2` with a cached reusable socket buffer.
     static func readCounters() -> NetworkCounters? {
-        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
-        var length = 0
-        guard sysctl(&mib, 6, nil, &length, nil, 0) == 0, length > 0 else {
-            return nil
-        }
-
-        var buffer = [UInt8](repeating: 0, count: length)
-        guard sysctl(&mib, 6, &buffer, &length, nil, 0) == 0 else {
-            return nil
-        }
-
-        var perInterface: [String: (received: UInt64, sent: UInt64)] = [:]
-        buffer.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            var offset = 0
-            let headerSize = MemoryLayout<if_msghdr>.size
-            while offset + headerSize <= length {
-                let header = base.advanced(by: offset)
-                    .assumingMemoryBound(to: if_msghdr.self).pointee
-                let messageLength = Int(header.ifm_msglen)
-                guard messageLength > 0, offset + messageLength <= length else { break }
-
-                if Int32(header.ifm_type) == RTM_IFINFO2,
-                   offset + MemoryLayout<if_msghdr2>.size <= length {
-                    let info = base.advanced(by: offset)
-                        .assumingMemoryBound(to: if_msghdr2.self).pointee
-                    var nameBuffer = [CChar](repeating: 0, count: Int(IFNAMSIZ))
-                    if if_indextoname(UInt32(info.ifm_index), &nameBuffer) != nil {
-                        let name = String(cString: nameBuffer)
-                        perInterface[name] = (info.ifm_data.ifi_ibytes, info.ifm_data.ifi_obytes)
-                    }
+        let cap = 64
+        var names = [UInt8](repeating: 0, count: cap * 16)
+        var rx = [UInt64](repeating: 0, count: cap)
+        var tx = [UInt64](repeating: 0, count: cap)
+        let count = names.withUnsafeMutableBufferPointer { nb in
+            rx.withUnsafeMutableBufferPointer { rb in
+                tx.withUnsafeMutableBufferPointer { tb in
+                    vrs_hw_net_counters(nb.baseAddress, rb.baseAddress, tb.baseAddress, cap)
                 }
-                offset += messageLength
             }
+        }
+        guard count > 0 else { return nil }
+        var perInterface: [String: (received: UInt64, sent: UInt64)] = [:]
+        perInterface.reserveCapacity(count)
+        for i in 0..<count {
+            let base = i * 16
+            var len = 0
+            while len < 16 && names[base + len] != 0 { len += 1 }
+            guard len > 0 else { continue }
+            let name = String(decoding: names[base..<(base + len)], as: UTF8.self)
+            perInterface[name] = (rx[i], tx[i])
         }
         var result = NetworkCounters()
         result.interfaces = MetricFormat.countedNetworkInterfaces(Array(perInterface.keys),

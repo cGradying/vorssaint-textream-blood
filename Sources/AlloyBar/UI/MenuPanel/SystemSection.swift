@@ -655,6 +655,11 @@ struct UsageBar: View {
     }
 
     private var barColor: Color {
+        if MenuBarMetricAppearance.current == .arch {
+            let hex = MenuBarUsageBarSupport.currentColorHex(for: MenuBarUsageBarSupport.currentLevel(for: fraction))
+            let rgb = MenuBarUsageBarSupport.rgb(for: hex, fallback: MenuBarUsageBarSupport.defaultNormalColor)
+            return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+        }
         switch fraction {
         case ..<0.6: return .accentColor
         case ..<0.85: return PanelMetricColor.yellow(for: colorScheme)

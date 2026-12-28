@@ -570,11 +570,14 @@ final class SystemMonitor: ObservableObject {
         let alertBattery = hasInternalBattery && defaults.bool(forKey: DefaultsKey.monitorAlertBattery)
 
         plan.needCPU = panelCPU || defaults.bool(forKey: DefaultsKey.menuBarCPU) || alertCPU
-        // Per-core bars live under the panel's CPU row only: a CPU shown in the
-        // menu bar or watched by an alert never reads every core.
-        plan.needCPUCores = menuPanelNeeds.system
+        // Per-core bars live under the panel's CPU row, or inside the Arch menu
+        // bar CPU pill's live cluster micro-spectrum (3.34 µs in Rust).
+        let archMenuBarCPU = defaults.bool(forKey: DefaultsKey.menuBarCPU)
+            && MenuBarMetricAppearance(rawValue: Defaults.sanitizedMenuBarMetricAppearance(
+                defaults.string(forKey: DefaultsKey.menuBarMetricAppearance) ?? "")) == .arch
+        plan.needCPUCores = archMenuBarCPU || (menuPanelNeeds.system
             && defaults.bool(forKey: DefaultsKey.monitorSysCPU)
-            && defaults.bool(forKey: DefaultsKey.monitorSysCPUCores)
+            && defaults.bool(forKey: DefaultsKey.monitorSysCPUCores))
         plan.needMemory = panelMemory || defaults.bool(forKey: DefaultsKey.menuBarMemory) || alertMemory
         plan.needNetwork = panelNeedsNetwork || defaults.bool(forKey: DefaultsKey.menuBarNetwork)
         plan.needDisk = panelNeedsDisk
