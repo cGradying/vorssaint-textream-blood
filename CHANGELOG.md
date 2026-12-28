@@ -4,19 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [3.4.7-alloybar.1] - 2026-12-28
+## [Unreleased]
 
-### AlloyBar — Personal Non-Commercial Fork Release
+### AlloyBar — Personal Non-Commercial Fork (`3.4.7-alloybar.1`, build `111`)
 Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signing, `AppInfo.selfUpdatesDisabled = true`) in compliance with `TRADEMARKS.md`. Intended for personal, non-commercial use only. Based on Vorssaint `v3.4.7` (GPL-3.0-or-later) with Textream `v1.8.0` (MIT), Blood `v0.0.25` (MIT), and Rust `1.97.1`.
 
 ### Changed
 - Rebranded app display name, executable, bundle ID, Finder extension, LaunchServices fan helper label, URL scheme (`alloybar-new-file`), and app/menu-bar icons to **AlloyBar**.
 - Removed upstream signing team ID from `FanControlXPC.swift` and replaced the sample Team ID literal in `heavy_data.blood` unit tests.
-
-## [3.4.7-hybrid.1] - 2026-12-28
-
-### Unofficial Personal Fork Release
-Based on Vorssaint `v3.4.7` (GPL-3.0-or-later) with native Textream `v1.8.0` teleprompter integration, a unified Blood `v0.0.25` core, and a zero-dependency Rust `1.97.1` core. Self-updates are disabled (`AppInfo.selfUpdatesDisabled = true`).
 
 ### Added
 - Native **Blood core** (`Sources/VorssaintBloodCore/`, 20 logic modules, 74 `@export`s, 5,212 LOC, `79` `T _vcore_*` symbols) covering speech alignment, command bar, clipboard search, lyrics, watch, URL cleaning, snippets, file search, color, semver, fan curve, metrics, agent pricing, calculator, scratchpad, system gates, image ops, heavy data, recorder timeline, and gesture/scroll kernels.
