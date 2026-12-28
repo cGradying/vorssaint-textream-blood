@@ -4,6 +4,7 @@
 import AppKit
 import Foundation
 import IOKit
+import VorssaintRustCore
 
 /// One row of the per-app breakdown shown when a System stat is expanded.
 struct ProcessUsage: Identifiable, Equatable {
@@ -453,35 +454,21 @@ final class ProcessUsageService {
     }
 
     /// Cumulative user + system CPU nanoseconds for every process visible to
-    /// libproc. Deltas over the monitor interval avoid `ps`'s separate average.
+    /// libproc, collected in one Rust crossing (`proc_listallpids` + `proc_pid_rusage`).
     private static func cpuTimePerPid() -> [pid_t: UInt64] {
-        var timebase = mach_timebase_info_data_t()
-        guard mach_timebase_info(&timebase) == KERN_SUCCESS else { return [:] }
-        let estimatedCount = max(1, Int(proc_listallpids(nil, 0)))
-        var pids = [pid_t](repeating: 0, count: estimatedCount + 32)
-        let count = pids.withUnsafeMutableBytes { buffer in
-            proc_listallpids(buffer.baseAddress, Int32(buffer.count))
+        let cap = 4096
+        var pids = [Int32](repeating: 0, count: cap)
+        var ns = [UInt64](repeating: 0, count: cap)
+        let count = pids.withUnsafeMutableBufferPointer { pBuf in
+            ns.withUnsafeMutableBufferPointer { nBuf in
+                vrs_hw_proc_cpu_all(pBuf.baseAddress, nBuf.baseAddress, cap)
+            }
         }
         guard count > 0 else { return [:] }
-
         var perPid: [pid_t: UInt64] = [:]
-        perPid.reserveCapacity(Int(count))
-        for pid in pids.prefix(min(Int(count), pids.count)) where pid > 0 {
-            var info = rusage_info_current()
-            let status = withUnsafeMutablePointer(to: &info) { pointer in
-                pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { rebound in
-                    proc_pid_rusage(pid, RUSAGE_INFO_CURRENT, rebound)
-                }
-            }
-            guard status == 0 else { continue }
-            let total = info.ri_user_time.addingReportingOverflow(info.ri_system_time)
-            guard !total.overflow,
-                  let nanoseconds = MetricFormat.machTimeNanoseconds(
-                      total.partialValue,
-                      numerator: timebase.numer,
-                      denominator: timebase.denom
-                  ) else { continue }
-            perPid[pid] = nanoseconds
+        perPid.reserveCapacity(count)
+        for i in 0..<count {
+            perPid[pids[i]] = ns[i]
         }
         return perPid
     }
@@ -504,17 +491,31 @@ final class ProcessUsageService {
         cacheLock.unlock()
 
         let sampleStartedAt: UInt64? = AppFeature.killProcess.isAvailable ? mach_absolute_time() : nil
-        let result = Shell.run("/bin/ps", ["-Aceo", "pid,rss,comm", "-m"])
-        // ps enumerates and ranks the candidates; rss (KiB) is only the
-        // fallback value. The figure shown is the kernel's physical
-        // footprint, the same one Activity Monitor's Memory column uses —
-        // rss counts shared and purgeable pages and over-reports (issue #174).
-        let rows = result.status == 0
-            ? groupedByApp(parsePS(result.output, maxRows: rawProcessRowLimit(for: limit)) { (Double($0) ?? 0) * 1024 }
-                .map { row in
-                    guard let footprint = Self.physicalFootprint(of: row.pid) else { return row }
-                    return ProcessUsage(pid: row.pid, name: row.name, value: footprint)
-                }, sampleStartedAt: sampleStartedAt)
+        // Collect top-K kernel physical footprints directly in Rust via
+        // `proc_listallpids` + `proc_pid_rusage`, avoiding `/bin/ps` fork/exec.
+        let rawLimit = rawProcessRowLimit(for: limit)
+        var pids = [Int32](repeating: 0, count: rawLimit)
+        var bytes = [UInt64](repeating: 0, count: rawLimit)
+        let count = pids.withUnsafeMutableBufferPointer { pBuf in
+            bytes.withUnsafeMutableBufferPointer { bBuf in
+                vrs_hw_proc_top_memory(rawLimit, pBuf.baseAddress, bBuf.baseAddress, rawLimit)
+            }
+        }
+        var rawRows: [ProcessUsage] = []
+        rawRows.reserveCapacity(count)
+        var nameBuf = [UInt8](repeating: 0, count: 64)
+        for i in 0..<count {
+            let pid = pids[i]
+            let nLen = nameBuf.withUnsafeMutableBufferPointer { buf in
+                vrs_hw_proc_name(pid, buf.baseAddress, buf.count)
+            }
+            let fallback = nLen > 0
+                ? String(decoding: nameBuf[0..<nLen], as: UTF8.self)
+                : "pid \(pid)"
+            rawRows.append(ProcessUsage(pid: pid, name: fallback, value: Double(bytes[i])))
+        }
+        let rows: [ProcessUsage]? = count > 0
+            ? groupedByApp(rawRows, sampleStartedAt: sampleStartedAt)
             : nil
         return finishMemory(rows, limit: limit)
     }
@@ -759,55 +760,22 @@ final class ProcessUsageService {
         return Array(cache.rows.prefix(limit))
     }
 
-    /// Walks the accelerator's user clients and sums `accumulatedGPUTime`
-    /// (nanoseconds of GPU work since the context was created) per process.
+    /// Sums `accumulatedGPUTime` per process directly in Rust via cached
+    /// `IOAccelerator` handle(s) and CoreFoundation (zero Swift dict/array bridge).
     private static func gpuTimePerPid() -> [pid_t: Double] {
+        let cap = 2048
+        var pids = [Int32](repeating: 0, count: cap)
+        var ns = [Double](repeating: 0, count: cap)
+        let count = pids.withUnsafeMutableBufferPointer { pBuf in
+            ns.withUnsafeMutableBufferPointer { nBuf in
+                vrs_hw_gpu_time_per_pid(pBuf.baseAddress, nBuf.baseAddress, cap)
+            }
+        }
+        guard count > 0 else { return [:] }
         var perPid: [pid_t: Double] = [:]
-
-        var accelIterator = io_iterator_t()
-        guard IOServiceGetMatchingServices(kIOMainPortDefault,
-                                           IOServiceMatching("IOAccelerator"),
-                                           &accelIterator) == kIOReturnSuccess else { return perPid }
-        defer { IOObjectRelease(accelIterator) }
-
-        var accelerator = IOIteratorNext(accelIterator)
-        while accelerator != 0 {
-            defer {
-                IOObjectRelease(accelerator)
-                accelerator = IOIteratorNext(accelIterator)
-            }
-
-            var clients = io_iterator_t()
-            guard IORegistryEntryGetChildIterator(accelerator, kIOServicePlane, &clients) == kIOReturnSuccess
-            else { continue }
-            defer { IOObjectRelease(clients) }
-
-            var client = IOIteratorNext(clients)
-            while client != 0 {
-                defer {
-                    IOObjectRelease(client)
-                    client = IOIteratorNext(clients)
-                }
-
-                guard let creatorRef = IORegistryEntryCreateCFProperty(
-                          client, "IOUserClientCreator" as CFString, kCFAllocatorDefault, 0),
-                      let creator = creatorRef.takeRetainedValue() as? String,
-                      let pid = Self.pid(fromCreator: creator)
-                else { continue }
-
-                guard let usageRef = IORegistryEntryCreateCFProperty(
-                          client, "AppUsage" as CFString, kCFAllocatorDefault, 0),
-                      let usage = usageRef.takeRetainedValue() as? [[String: Any]]
-                else { continue }
-
-                for entry in usage {
-                    if let time = entry["accumulatedGPUTime"] as? Double {
-                        perPid[pid, default: 0] += time
-                    } else if let time = entry["accumulatedGPUTime"] as? Int64 {
-                        perPid[pid, default: 0] += Double(time)
-                    }
-                }
-            }
+        perPid.reserveCapacity(count)
+        for i in 0..<count {
+            perPid[pids[i]] = ns[i]
         }
         return perPid
     }

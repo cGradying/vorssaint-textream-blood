@@ -121,6 +121,15 @@ int32_t vrs_ag_scan_line(const uint8_t *ptr, size_t len, VrsAgLine *out);
 uint8_t vrs_claude_classify_line(const uint8_t *ptr, size_t len);
 int32_t vrs_claude_extract_assistant(const uint8_t *ptr, size_t len, VrsClaudeLine *out);
 
+/* Direct macOS hardware telemetry (CPU, cores, GPU, top memory/CPU, names) */
+uint8_t vrs_hw_cpu_aggregate(uint64_t *out_busy, uint64_t *out_total);
+size_t vrs_hw_cpu_cores(const uint32_t *prev_ticks_ptr, size_t prev_core_count, uint8_t has_prev, size_t core_cap, uint32_t *out_ticks_ptr, double *out_usage_ptr);
+uint8_t vrs_hw_gpu_utilization(double *out_pct);
+size_t vrs_hw_gpu_time_per_pid(int32_t *out_pids, double *out_ns, size_t cap);
+size_t vrs_hw_proc_cpu_all(int32_t *out_pids, uint64_t *out_ns, size_t cap);
+size_t vrs_hw_proc_top_memory(size_t limit, int32_t *out_pids, uint64_t *out_bytes, size_t cap);
+size_t vrs_hw_proc_name(int32_t pid, uint8_t *out_ptr, size_t cap);
+
 #ifdef __cplusplus
 }
 #endif

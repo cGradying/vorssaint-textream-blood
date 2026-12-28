@@ -553,20 +553,43 @@ enum NetworkSpeedUnit: String {
     case bits
 }
 
-/// Fixed-size ring of recent samples (oldest → newest) for the history graphs.
-/// Appending past `capacity` drops the oldest values.
+/// Fixed-size O(1) circular ring buffer of recent samples (oldest → newest)
+/// for the history graphs. Pushing past `capacity` overwrites the oldest slot
+/// with zero array shifting.
 struct MetricHistory {
     let capacity: Int
-    private(set) var values: [Double] = []
+    private var storage: [Double] = []
+    private var head: Int = 0
+    private var count: Int = 0
+
+    var values: [Double] {
+        guard count > 0 else { return [] }
+        if count < capacity {
+            return Array(storage.prefix(count))
+        }
+        var ordered = [Double]()
+        ordered.reserveCapacity(count)
+        let tailCount = capacity - head
+        ordered.append(contentsOf: storage[head..<capacity])
+        if head > 0 {
+            ordered.append(contentsOf: storage[0..<head])
+        }
+        _ = tailCount
+        return ordered
+    }
 
     init(capacity: Int) {
         self.capacity = max(1, capacity)
+        self.storage.reserveCapacity(self.capacity)
     }
 
     mutating func push(_ value: Double) {
-        values.append(value)
-        if values.count > capacity {
-            values.removeFirst(values.count - capacity)
+        if count < capacity {
+            storage.append(value)
+            count += 1
+        } else {
+            storage[head] = value
+            head = (head + 1) % capacity
         }
     }
 

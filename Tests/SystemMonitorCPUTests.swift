@@ -11,6 +11,13 @@ enum SystemMonitorCPUTests {
         var lastCPUUsage: Double?
         var lastCPUUsageReadAt: TimeInterval?
         var ticks: (user: UInt32, system: UInt32, idle: UInt32, nice: UInt32) = (0, 0, 0, 0)
+        func vrs_hw_cpu_aggregate(_ outBusy: UnsafeMutablePointer<UInt64>,
+                                  _ outTotal: UnsafeMutablePointer<UInt64>) -> UInt8 {
+            let busy = UInt64(ticks.user) + UInt64(ticks.system) + UInt64(ticks.nice)
+            outBusy.pointee = busy
+            outTotal.pointee = busy + UInt64(ticks.idle)
+            return 1
+        }
         func host_statistics(_ host: host_t, _ flavor: host_flavor_t, _ info: host_info_t,
                              _ count: UnsafeMutablePointer<mach_msg_type_number_t>) -> kern_return_t {
             info.withMemoryRebound(to: host_cpu_load_info.self, capacity: 1) {

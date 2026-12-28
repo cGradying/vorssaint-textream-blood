@@ -4,6 +4,7 @@
 import Darwin
 import Foundation
 import IOKit
+import VorssaintRustCore
 
 struct CPUCoreTicks {
     let user: UInt32
@@ -26,38 +27,49 @@ struct CPUCoreTicks {
     }
 }
 
-/// Per logical core load from PROCESSOR_CPU_LOAD_INFO. Called only from the
+/// Per logical core load from PROCESSOR_CPU_LOAD_INFO, sampled in Rust with
+/// reused flat buffers (zero per-core heap allocations). Called only from the
 /// monitor's serial queue.
 final class CPUCoreSampler {
-    private var previous: (ticks: [CPUCoreTicks], time: TimeInterval)?
+    private static let maxCores = 256
+    private var previousTicks = [UInt32](repeating: 0, count: maxCores * 4)
+    private var currentTicks = [UInt32](repeating: 0, count: maxCores * 4)
+    private var usages = [Double](repeating: -1, count: maxCores)
+    private var previousCount = 0
+    private var previousTime: TimeInterval?
 
     /// One value per logical core, in Mach processor order; nil until a core
     /// has a fresh interval. After a gap the old ticks only become a baseline.
     func sample(now: TimeInterval) -> [Double?] {
-        let stride = Int(CPU_STATE_MAX)
-        guard let ticks = processorInfo(PROCESSOR_CPU_LOAD_INFO, stride: stride, { info, processors in
-            (0..<processors).map { index in
-                let base = index * stride
-                return CPUCoreTicks(user: UInt32(bitPattern: info[base + Int(CPU_STATE_USER)]),
-                                    system: UInt32(bitPattern: info[base + Int(CPU_STATE_SYSTEM)]),
-                                    idle: UInt32(bitPattern: info[base + Int(CPU_STATE_IDLE)]),
-                                    nice: UInt32(bitPattern: info[base + Int(CPU_STATE_NICE)]))
+        let canDelta = previousTime.map { now > $0 && now - $0 <= 12.5 } ?? false
+        let cores = previousTicks.withUnsafeBufferPointer { prevPtr in
+            currentTicks.withUnsafeMutableBufferPointer { curPtr in
+                usages.withUnsafeMutableBufferPointer { usePtr in
+                    vrs_hw_cpu_cores(
+                        prevPtr.baseAddress, previousCount, canDelta ? 1 : 0,
+                        Self.maxCores, curPtr.baseAddress, usePtr.baseAddress
+                    )
+                }
             }
-        }) else {
-            previous = nil
+        }
+        guard cores > 0 else {
+            previousCount = 0
+            previousTime = nil
             return []
         }
-        defer { previous = (ticks, now) }
-        guard let previous, previous.ticks.count == ticks.count,
-              now > previous.time, now - previous.time <= 12.5 else {
-            return Array(repeating: nil, count: ticks.count)
+        swap(&previousTicks, &currentTicks)
+        previousCount = cores
+        previousTime = now
+        if !canDelta {
+            return Array(repeating: nil, count: cores)
         }
-        return zip(ticks, previous.ticks).map { $0.usage(since: $1) }
+        return (0..<cores).map { usages[$0] >= 0 ? usages[$0] : nil }
     }
 
     /// Drops the baseline, so the first sample after a pause only sets a new one.
     func reset() {
-        previous = nil
+        previousCount = 0
+        previousTime = nil
     }
 }
 

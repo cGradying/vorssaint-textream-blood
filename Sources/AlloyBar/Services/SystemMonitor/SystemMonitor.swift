@@ -6,6 +6,8 @@ import Darwin
 import Foundation
 import IOKit
 import IOKit.ps
+import VorssaintBloodCore
+import VorssaintRustCore
 
 /// Memory pressure as reported by the kernel, mapped to the traffic-light
 /// indicator shown in the panel.
@@ -1156,68 +1158,29 @@ final class SystemMonitor: ObservableObject {
     /// slept) the old ticks only serve as a baseline: their average over the
     /// whole gap is not a current reading and must not reach the history.
     private func readCPUUsage(now: TimeInterval) -> Double? {
-        var info = host_cpu_load_info()
-        var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.stride / MemoryLayout<integer_t>.stride)
-        // mach_host_self() returns a send right the caller owns; release it or each
-        // call leaks a mach port (this runs on every sampling tick).
-        let host = mach_host_self()
-        defer { mach_port_deallocate(mach_task_self_, host) }
-        let kr = withUnsafeMutablePointer(to: &info) { ptr in
-            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                host_statistics(host, HOST_CPU_LOAD_INFO, $0, &count)
-            }
-        }
-        guard kr == KERN_SUCCESS else { return nil }
-
-        let user = UInt64(info.cpu_ticks.0)
-        let system = UInt64(info.cpu_ticks.1)
-        let idle = UInt64(info.cpu_ticks.2)
-        let nice = UInt64(info.cpu_ticks.3)
-        let busy = user + system + nice
-        let total = busy + idle
+        var busy: UInt64 = 0
+        var total: UInt64 = 0
+        guard vrs_hw_cpu_aggregate(&busy, &total) == 1 else { return nil }
 
         defer { previousCPUTicks = (busy, total, now) }
-        guard let previous = previousCPUTicks, total > previous.total else { return nil }
+        guard let previous = previousCPUTicks else { return nil }
         guard now - previous.time <= 12.5 else {
-            // The held value and its read time predate the gap: drop them so the
-            // UI and the CPU alert wait for a fresh reading, as after launch.
             lastCPUUsage = nil
             lastCPUUsageReadAt = nil
             return nil
         }
-        return Double(busy - previous.busy) / Double(total - previous.total)
+        let ratio = vcore_metric_cpu_delta(previous.busy, previous.total, busy, total)
+        return ratio >= 0 ? ratio : nil
     }
 
     // MARK: - GPU usage
 
-    /// "Device Utilization %" published by the graphics accelerator
-    /// (AGXAccelerator on Apple Silicon).
+    /// "Device Utilization %" published by the graphics accelerator, read
+    /// directly through cached IOKit handle(s) and CoreFoundation in Rust.
     private static func readGPUUsage() -> Double? {
-        var iterator = io_iterator_t()
-        guard IOServiceGetMatchingServices(kIOMainPortDefault,
-                                           IOServiceMatching("IOAccelerator"),
-                                           &iterator) == kIOReturnSuccess else { return nil }
-        defer { IOObjectRelease(iterator) }
-
-        // The advance lives in the `while` condition so the `defer` only
-        // releases. With the advance inside the defer, returning from the loop
-        // ran it: it released the entry it was done with and then took a
-        // reference on the next service that nothing released. Machines with a
-        // second IOAccelerator (Intel dual graphics, an eGPU) leaked one
-        // io_object_t per sampling tick that way.
-        while case let entry = IOIteratorNext(iterator), entry != 0 {
-            defer { IOObjectRelease(entry) }
-            // Fetch ONLY PerformanceStatistics, not the whole (large) property
-            // tree. Copying every property each tick is what made continuous GPU
-            // sampling for the menu bar expensive.
-            guard let ref = IORegistryEntryCreateCFProperty(entry, "PerformanceStatistics" as CFString,
-                                                            kCFAllocatorDefault, 0),
-                  let stats = ref.takeRetainedValue() as? [String: Any],
-                  let utilization = stats["Device Utilization %"] as? Int
-            else { continue }
-            return Double(utilization) / 100.0
-        }
-        return nil
+        var pct = 0.0
+        guard vrs_hw_gpu_utilization(&pct) == 1 else { return nil }
+        return pct
     }
 
     // MARK: - Memory pressure

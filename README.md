@@ -6,8 +6,8 @@
 > - **Google Antigravity** tracking in Dynamic Island AI Agents (`AntigravityReader.swift`) — reads local `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl` token counts and live turn activity with zero prompts/replies stored.
 > - **Zero-allocation Rust JSONL scanner** (`log_scanner.rs`) — SWAR 8-byte classifier + inline Bash `tool_use` extraction scanning real Claude logs at **5.17 GB/s** (`7.51×` faster, `0` fallbacks) and Antigravity transcripts at **2.16 GB/s** (`9.05×` faster, `0` fallbacks).
 > - Core teleprompter features from [`f/textream`](https://github.com/f/textream) (`v1.8.0`, MIT — see `Resources/Textream-LICENSE.txt`, font `Resources/Fonts/OpenDyslexic-OFL.txt`).
-> - A unified pure-logic native core (`Sources/VorssaintBloodCore/`, 20 logic modules / 74 exports / 5,212 LOC) written in [`anomalyco/blood`](https://github.com/anomalyco/blood) (`v0.0.25`, MIT — see `Resources/Blood-LICENSE.txt` and `Sources/VorssaintBloodCore/README.md`), including a Blood ↔ Rust hybrid recorder timeline pipeline (`vcore_motion_solve_timeline`).
-> - A zero-dependency native Rust core (`Sources/VorssaintRustCore/`, 11 modules / 42 `vrs_*` exports, built automatically with Rust `1.97.1` — see `Sources/VorssaintRustCore/README.md`).
+> - A unified pure-logic native core (`Sources/VorssaintBloodCore/`, 20 logic modules / 78 exports) written in [`anomalyco/blood`](https://github.com/anomalyco/blood) (`v0.0.25`, MIT — see `Resources/Blood-LICENSE.txt` and `Sources/VorssaintBloodCore/README.md`), including metrics/chart min-max decimation and a Blood ↔ Rust hybrid recorder timeline pipeline (`vcore_motion_solve_timeline`).
+> - A zero-dependency native Rust core (`Sources/VorssaintRustCore/`, 12 modules / 49 `vrs_*` exports, built automatically with Rust `1.97.1` — see `Sources/VorssaintRustCore/README.md`), including direct macOS CPU/core/GPU/top-memory hardware telemetry (`hw_telemetry.rs`, replacing `/bin/ps` for **`161.88×`** faster top-memory ranking).
 >
 > ---
 > *Below is the upstream feature overview retained for reference; this fork is **AlloyBar** (`com.cgradying.alloybar`), not official Vorssaint.*

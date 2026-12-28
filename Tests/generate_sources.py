@@ -990,7 +990,7 @@ def main():
           + declaration(disk_alerts, "struct DiskAlertGate")
           + "extension DiskCapacityTests.Delivery {\n"
           + evaluate_disk.replace("now: Date()", "now: Self.now") + "}\n")
-    write("SystemMonitorCPU.swift", "import Darwin\nimport Foundation\n"
+    write("SystemMonitorCPU.swift", "import Darwin\nimport Foundation\nimport VorssaintBloodCore\n"
           + "extension SystemMonitorCPUTests {\nfinal class Monitor: Fixture {\n"
           + declaration("Sources/AlloyBar/Services/SystemMonitor/SystemMonitor.swift",
                         "    private func readCPUUsage(").replace("private func", "func", 1)

@@ -4,6 +4,7 @@
 import Darwin
 import Foundation
 import IOKit.ps
+import VorssaintBloodCore
 
 struct BatteryInfo: Equatable {
     let percent: Int
@@ -60,22 +61,17 @@ enum SystemInfo {
             stats.tagStoragePages,
             totalBytes: total,
             pageSize: pageSize)
-        let appUsed = MetricFormat.appMemory(totalBytes: total,
-                                             pageSize: pageSize,
-                                             internalPages: stats.internalPages,
-                                             purgeablePages: stats.purgeablePages)
-        let used = MetricFormat.memoryUsed(totalBytes: total,
-                                           appBytes: appUsed,
-                                           pageSize: pageSize,
-                                           wiredPages: stats.wiredPages,
-                                           compressorPages: stats.compressorPages,
-                                           tagStoragePages: tagStoragePages)
-        let compressed = MetricFormat.compressedMemory(totalBytes: total,
-                                                       pageSize: pageSize,
-                                                       compressorPages: stats.compressorPages)
-        let cached = MetricFormat.cachedFiles(totalBytes: total,
-                                              pageSize: pageSize,
-                                              fileBackedPages: stats.externalPages)
+        var quad: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
+        withUnsafeMutableBytes(of: &quad) { raw in
+            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt64.self) else { return }
+            vcore_metric_memory_bundle(
+                total, pageSize,
+                stats.wiredPages, stats.purgeablePages, stats.compressorPages,
+                stats.externalPages, stats.internalPages, tagStoragePages,
+                ptr, 4
+            )
+        }
+        let (appUsed, used, compressed, cached) = quad
         var swap = xsw_usage()
         var swapSize = MemoryLayout<xsw_usage>.stride
         let swapUsed = sysctlbyname("vm.swapusage", &swap, &swapSize, nil, 0) == 0

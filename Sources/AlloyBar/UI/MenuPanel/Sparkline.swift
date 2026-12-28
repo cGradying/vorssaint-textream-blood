@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Vorssaint
 
 import SwiftUI
+import VorssaintBloodCore
 
 /// A small history graph: a filled area under a smooth polyline. Hand-drawn with
 /// `Path` so the app needs no charting framework (and stays clear of the SwiftUI
@@ -20,48 +21,67 @@ struct Sparkline: View {
     var body: some View {
         GeometryReader { geometry in
             let baselineY = max(0.5, geometry.size.height - 0.5)
-            let points = points(in: geometry.size, baselineY: baselineY)
-            if points.count >= 2 {
-                ZStack {
-                    Path { path in
-                        path.move(to: CGPoint(x: points[0].x, y: baselineY))
-                        points.forEach { path.addLine(to: $0) }
-                        path.addLine(to: CGPoint(x: points[points.count - 1].x, y: baselineY))
-                        path.closeSubpath()
-                    }
-                    .fill(
-                        LinearGradient(colors: [color.opacity(fillOpacity), color.opacity(0)],
-                                       startPoint: .top, endPoint: .bottom)
-                    )
-                    if showsZeroBaseline {
+            let maxPoints = max(4, min(values.count, Int(ceil(geometry.size.width * 2))))
+            if values.count >= 2 {
+                let coords = buildPoints(width: Double(geometry.size.width),
+                                         topY: 0.5,
+                                         baselineY: Double(baselineY),
+                                         maxPoints: maxPoints)
+                if coords.count >= 2 {
+                    ZStack {
                         Path { path in
-                            path.move(to: CGPoint(x: 0, y: baselineY))
-                            path.addLine(to: CGPoint(x: geometry.size.width, y: baselineY))
+                            path.move(to: CGPoint(x: coords.xs[0], y: baselineY))
+                            for i in 0..<coords.count {
+                                path.addLine(to: CGPoint(x: coords.xs[i], y: coords.ys[i]))
+                            }
+                            path.addLine(to: CGPoint(x: coords.xs[coords.count - 1], y: baselineY))
+                            path.closeSubpath()
                         }
-                        .stroke(Color.secondary.opacity(0.28), lineWidth: 1)
+                        .fill(
+                            LinearGradient(colors: [color.opacity(fillOpacity), color.opacity(0)],
+                                           startPoint: .top, endPoint: .bottom)
+                        )
+                        if showsZeroBaseline {
+                            Path { path in
+                                path.move(to: CGPoint(x: 0, y: baselineY))
+                                path.addLine(to: CGPoint(x: geometry.size.width, y: baselineY))
+                            }
+                            .stroke(Color.secondary.opacity(0.28), lineWidth: 1)
+                        }
+                        Path { path in
+                            path.move(to: CGPoint(x: coords.xs[0], y: coords.ys[0]))
+                            for i in 1..<coords.count {
+                                path.addLine(to: CGPoint(x: coords.xs[i], y: coords.ys[i]))
+                            }
+                        }
+                        .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
                     }
-                    Path { path in
-                        path.move(to: points[0])
-                        points.dropFirst().forEach { path.addLine(to: $0) }
-                    }
-                    .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
                 }
             }
         }
     }
 
-    private func points(in size: CGSize, baselineY: CGFloat) -> [CGPoint] {
-        guard values.count >= 2 else { return [] }
-        let peak = max(maxValue ?? (values.max() ?? 1), 0.0001)
-        let topY: CGFloat = 0.5
-        let plotHeight = max(1, baselineY - topY)
-        let lastIndex = values.count - 1
-        return values.enumerated().map { index, value in
-            let x = size.width * CGFloat(index) / CGFloat(lastIndex)
-            let normalized = min(1, max(0, value / peak))
-            let y = baselineY - plotHeight * CGFloat(normalized)
-            return CGPoint(x: x, y: y)
+    /// Computes peak, normalizes, and min-max decimates in one Blood kernel pass.
+    private func buildPoints(width: Double, topY: Double, baselineY: Double, maxPoints: Int) -> (xs: [Double], ys: [Double], count: Int) {
+        let cap = max(2, maxPoints)
+        var xs = [Double](repeating: 0, count: cap)
+        var ys = [Double](repeating: 0, count: cap)
+        let produced: UInt64 = values.withUnsafeBufferPointer { vBuf in
+            xs.withUnsafeMutableBufferPointer { xBuf in
+                ys.withUnsafeMutableBufferPointer { yBuf in
+                    guard let vp = vBuf.baseAddress, let xp = xBuf.baseAddress, let yp = yBuf.baseAddress else { return 0 }
+                    return vcore_chart_build_points(
+                        vp, vBuf.count,
+                        maxValue ?? 0, maxValue != nil ? 1 : 0,
+                        width, topY, baselineY,
+                        UInt64(cap),
+                        xp, xBuf.count,
+                        yp, yBuf.count
+                    )
+                }
+            }
         }
+        return (xs, ys, Int(produced))
     }
 }
 

@@ -33,6 +33,8 @@ extern double vcore_calc_significant_rounded(double value);
 extern uint64_t vcore_cb_highlight_ascii(const uint8_t *title_ptr, size_t title_len, const uint8_t *query_ptr, size_t query_len, uint8_t *out_mask_ptr, size_t out_mask_len);
 extern uint64_t vcore_cb_rank_batch(const uint8_t *titles_buf_ptr, size_t titles_buf_len, const uint64_t *title_starts_ptr, size_t title_starts_len, const uint64_t *title_lens_ptr, size_t title_lens_len, const uint8_t *kw_buf_ptr, size_t kw_buf_len, const uint64_t *kw_starts_ptr, size_t kw_starts_len, const uint64_t *kw_lens_ptr, size_t kw_lens_len, const uint8_t *query_ptr, size_t query_len, int64_t *out_scores_ptr, size_t out_scores_len, uint8_t *out_tiers_ptr, size_t out_tiers_len);
 extern int64_t vcore_cb_score_ascii(const uint8_t *title_ptr, size_t title_len, const uint8_t *keywords_ptr, size_t keywords_len, const uint8_t *query_ptr, size_t query_len);
+extern uint64_t vcore_chart_build_points(const double *values_ptr, size_t values_len, double fixed_max, uint8_t has_fixed_max, double width, double top_y, double baseline_y, uint64_t max_points, double *out_xs_ptr, size_t out_xs_len, double *out_ys_ptr, size_t out_ys_len);
+extern uint8_t vcore_chart_stats(const double *values_ptr, size_t values_len, double *out_stats_ptr, size_t out_stats_len);
 extern uint8_t vcore_cleaner_contains_uuid(const uint8_t *name_ptr, size_t name_len);
 extern uint8_t vcore_cleaner_is_owned_batch(const uint8_t *candidate_ptr, size_t candidate_len, const uint8_t *installed_buf_ptr, size_t installed_buf_len, const uint64_t *starts_ptr, size_t starts_len, const uint64_t *lens_ptr, size_t lens_len);
 extern uint8_t vcore_cleaner_is_protected_bundle_id(const uint8_t *id_ptr, size_t id_len);
@@ -59,6 +61,8 @@ extern void vcore_img_scramble_rgba(uint8_t *bytes_ptr, size_t bytes_len, uint64
 extern int64_t vcore_lyrics_active_index(const double *times_ptr, size_t times_len, double position, double offset);
 extern uint64_t vcore_lyrics_parse(const uint8_t *source_ptr, size_t source_len, double duration, uint64_t max_bytes, uint64_t max_lines, double *out_times_ptr, size_t out_times_len, uint64_t *out_starts_ptr, size_t out_starts_len, uint64_t *out_lens_ptr, size_t out_lens_len, uint8_t *out_text_ptr, size_t out_text_len, uint64_t *out_meta_ptr, size_t out_meta_len);
 extern uint64_t vcore_metric_app_memory(uint64_t total_bytes, uint64_t page_size, uint64_t internal_pages, uint64_t purgeable_pages);
+extern double vcore_metric_cpu_delta(uint64_t prev_busy, uint64_t prev_total, uint64_t cur_busy, uint64_t cur_total);
+extern void vcore_metric_memory_bundle(uint64_t total_bytes, uint64_t page_size, uint64_t wired_pages, uint64_t purgeable_pages, uint64_t compressor_pages, uint64_t external_pages, uint64_t internal_pages, uint64_t tag_storage_pages, uint64_t *out_quad_ptr, size_t out_quad_len);
 extern uint64_t vcore_metric_memory_used(uint64_t total_bytes, uint64_t app_bytes, uint64_t page_size, uint64_t wired_pages, uint64_t compressor_pages, uint64_t tag_storage_pages);
 extern uint8_t vcore_metric_scale_1024(double bytes, double *out_value_ptr, size_t out_value_len);
 extern uint64_t vcore_motion_focus_clusters(const double *xs_ptr, size_t xs_len, const double *ys_ptr, size_t ys_len, int64_t frame_rate, double zoom, double *out_times_ptr, size_t out_times_len, double *out_cx_ptr, size_t out_cx_len, double *out_cy_ptr, size_t out_cy_len);

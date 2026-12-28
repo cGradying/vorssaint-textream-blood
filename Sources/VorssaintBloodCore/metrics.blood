@@ -61,6 +61,179 @@ pub fn metric_scale_1024(bytes: f64, mut out_value: [f64]) -> u8 {
     index
 }
 
+/// Computes `(app_used, used, compressed, cached)` in one Blood crossing.
+/// Writes `[app_used, used, compressed, cached]` into `out_quad[0..4]`.
+@export("vcore_metric_memory_bundle")
+pub fn metric_memory_bundle(
+    total_bytes: u64,
+    page_size: u64,
+    wired_pages: u64,
+    purgeable_pages: u64,
+    compressor_pages: u64,
+    external_pages: u64,
+    internal_pages: u64,
+    tag_storage_pages: u64,
+    mut out_quad: [u64],
+) {
+    if out_quad.len() < 4u64 { return }
+    let app = metric_app_memory(total_bytes, page_size, internal_pages, purgeable_pages);
+    let used = metric_memory_used(total_bytes, app, page_size, wired_pages, compressor_pages, tag_storage_pages);
+    let comp_raw = if checked_mul_u64(compressor_pages, page_size) is .Some(v) { v } else { 0u64 };
+    let comp = if comp_raw < total_bytes { comp_raw } else { total_bytes };
+    let ext_raw = if checked_mul_u64(external_pages, page_size) is .Some(v) { v } else { 0u64 };
+    let cached = if ext_raw < total_bytes { ext_raw } else { total_bytes };
+    out_quad[0u64] = app;
+    out_quad[1u64] = used;
+    out_quad[2u64] = comp;
+    out_quad[3u64] = cached;
+}
+
+/// Single-pass aggregate CPU delta ratio (`-1.0` when invalid/reset).
+@export("vcore_metric_cpu_delta")
+pub fn metric_cpu_delta(prev_busy: u64, prev_total: u64, cur_busy: u64, cur_total: u64) -> f64 {
+    if cur_total <= prev_total || cur_busy < prev_busy { return -1.0f64 }
+    let dt = cur_total - prev_total;
+    let db = cur_busy - prev_busy;
+    let r = db.to_f64() / dt.to_f64();
+    if r < 0.0f64 { 0.0f64 } else if r > 1.0f64 { 1.0f64 } else { r }
+}
+
+/// Single-pass chart summary statistics: writes `[min, max, avg, last]` into `out_stats[0..4]`.
+@export("vcore_chart_stats")
+pub fn chart_stats(values: [f64], mut out_stats: [f64]) -> u8 {
+    let n = values.len();
+    if n == 0u64 || out_stats.len() < 4u64 { return 0u8 }
+    let mn = values[0u64];
+    let mx = values[0u64];
+    let sum = 0.0f64;
+    let i = 0u64;
+    while i < n {
+        let v = values[i];
+        if v < mn { mn = v; }
+        if v > mx { mx = v; }
+        sum += v;
+        i += 1u64;
+    }
+    out_stats[0u64] = mn;
+    out_stats[1u64] = mx;
+    out_stats[2u64] = sum / n.to_f64();
+    out_stats[3u64] = values[n - 1u64];
+    1u8
+}
+
+/// Single-pass chart point builder with min-max envelope decimation.
+/// Preserves every visual spike and valley when `values.len() > max_points`,
+/// outputting screen-space coordinates into `out_xs`/`out_ys`.
+@export("vcore_chart_build_points")
+pub fn chart_build_points(
+    values: [f64],
+    fixed_max: f64,
+    has_fixed_max: u8,
+    width: f64,
+    top_y: f64,
+    baseline_y: f64,
+    max_points: u64,
+    mut out_xs: [f64],
+    mut out_ys: [f64],
+) -> u64 {
+    let n = values.len();
+    let cap = if out_xs.len() < out_ys.len() { out_xs.len() } else { out_ys.len() };
+    if n < 2u64 || cap < 2u64 { return 0u64 }
+
+    let peak = fixed_max;
+    if has_fixed_max == 0u8 {
+        peak = values[0u64];
+        let k = 1u64;
+        while k < n {
+            if values[k] > peak { peak = values[k]; }
+            k += 1u64;
+        }
+    }
+    if peak < 0.0001f64 { peak = 0.0001f64; }
+
+    let plot_h = baseline_y - top_y;
+    if plot_h < 1.0f64 { plot_h = 1.0f64; }
+    let last_f = (n - 1u64).to_f64();
+    let limit = if max_points < cap { max_points } else { cap };
+
+    if n <= limit {
+        let i = 0u64;
+        while i < n {
+            let norm = values[i] / peak;
+            if norm < 0.0f64 { norm = 0.0f64; }
+            if norm > 1.0f64 { norm = 1.0f64; }
+            out_xs[i] = width * (i.to_f64() / last_f);
+            out_ys[i] = baseline_y - plot_h * norm;
+            i += 1u64;
+        }
+        return n;
+    }
+
+    // Min-max envelope decimation: keeps first, (min, max) per bucket in time order, and last.
+    if limit < 4u64 {
+        let n0 = values[0u64] / peak;
+        let n1 = values[n - 1u64] / peak;
+        let c0 = if n0 < 0.0f64 { 0.0f64 } else if n0 > 1.0f64 { 1.0f64 } else { n0 };
+        let c1 = if n1 < 0.0f64 { 0.0f64 } else if n1 > 1.0f64 { 1.0f64 } else { n1 };
+        out_xs[0u64] = 0.0f64;
+        out_ys[0u64] = baseline_y - plot_h * c0;
+        out_xs[1u64] = width;
+        out_ys[1u64] = baseline_y - plot_h * c1;
+        return 2u64;
+    }
+
+    let buckets = (limit - 2u64) / 2u64;
+    let interior = n - 2u64;
+    let out_i = 0u64;
+
+    let first_n = values[0u64] / peak;
+    let first_c = if first_n < 0.0f64 { 0.0f64 } else if first_n > 1.0f64 { 1.0f64 } else { first_n };
+    out_xs[out_i] = 0.0f64;
+    out_ys[out_i] = baseline_y - plot_h * first_c;
+    out_i += 1u64;
+
+    let b = 0u64;
+    while b < buckets {
+        let s = 1u64 + (b * interior) / buckets;
+        let e = 1u64 + ((b + 1u64) * interior) / buckets;
+        if e <= s { e = s + 1u64; }
+        if e > n - 1u64 { e = n - 1u64; }
+        let min_i = s;
+        let max_i = s;
+        let min_v = values[s];
+        let max_v = values[s];
+        let j = s + 1u64;
+        while j < e {
+            let v = values[j];
+            if v < min_v { min_v = v; min_i = j; }
+            if v > max_v { max_v = v; max_i = j; }
+            j += 1u64;
+        }
+        let i1 = if min_i <= max_i { min_i } else { max_i };
+        let i2 = if min_i <= max_i { max_i } else { min_i };
+        let v1 = values[i1] / peak;
+        let c1 = if v1 < 0.0f64 { 0.0f64 } else if v1 > 1.0f64 { 1.0f64 } else { v1 };
+        out_xs[out_i] = width * (i1.to_f64() / last_f);
+        out_ys[out_i] = baseline_y - plot_h * c1;
+        out_i += 1u64;
+        if i2 != i1 {
+            let v2 = values[i2] / peak;
+            let c2 = if v2 < 0.0f64 { 0.0f64 } else if v2 > 1.0f64 { 1.0f64 } else { v2 };
+            out_xs[out_i] = width * (i2.to_f64() / last_f);
+            out_ys[out_i] = baseline_y - plot_h * c2;
+            out_i += 1u64;
+        }
+        b += 1u64;
+    }
+
+    let end_n = values[n - 1u64] / peak;
+    let end_c = if end_n < 0.0f64 { 0.0f64 } else if end_n > 1.0f64 { 1.0f64 } else { end_n };
+    out_xs[out_i] = width;
+    out_ys[out_i] = baseline_y - plot_h * end_c;
+    out_i += 1u64;
+    out_i
+}
+
 /// Voice Activity Detector frame update matching `VoiceActivityDetector.process(level:at:)`.
 /// `state_int[0]` = consecutive active frames; `state_f64[0]` = activeUntil timestamp.
 @export("vcore_vad_process")
@@ -103,4 +276,20 @@ test "metric memory math, scaling, and vad" {
     assert frames[0u64] == 1i64 && until[0u64] == -1000.0f64
     vad_process(0.02f64, 10.1f64, 0.012f64, 0.04f64, 2i64, 0.75f64, mut frames, mut until)
     assert frames[0u64] == 2i64 && until[0u64] == 10.85f64
+
+    let quad: [u64; 4] = [0u64; 4]
+    metric_memory_bundle(16000u64, 4096u64, 1u64, 1u64, 1u64, 1u64, 3u64, 0u64, mut quad)
+    assert quad[0u64] == 8192u64 && quad[1u64] == 16000u64 && quad[2u64] == 4096u64 && quad[3u64] == 4096u64
+    assert metric_cpu_delta(100u64, 200u64, 150u64, 300u64) == 0.5f64
+    assert metric_cpu_delta(100u64, 200u64, 90u64, 300u64) == -1.0f64
+
+    let series: [f64; 8] = [0.1f64, 0.9f64, 0.2f64, 0.8f64, 0.0f64, 1.0f64, 0.3f64, 0.5f64]
+    let stats: [f64; 4] = [0.0f64; 4]
+    assert chart_stats(series, mut stats) == 1u8
+    assert stats[0u64] == 0.0f64 && stats[1u64] == 1.0f64 && stats[3u64] == 0.5f64
+
+    let xs: [f64; 6] = [0.0f64; 6]
+    let ys: [f64; 6] = [0.0f64; 6]
+    let count = chart_build_points(series, 1.0f64, 1u8, 100.0f64, 0.0f64, 40.0f64, 6u64, mut xs, mut ys)
+    assert count == 6u64 && xs[0u64] == 0.0f64 && xs[count - 1u64] == 100.0f64
 }
