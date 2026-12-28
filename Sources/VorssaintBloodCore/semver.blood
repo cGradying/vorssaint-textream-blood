@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Blood v0.0.25 Semantic Versioning 2.0.0 parser and comparator.
+
+namespace vorssaint_core
+
+priv fn semver_trim_len(bytes: [u8]) -> (u64, u64) {
+    let s = 0u64
+    let e = bytes.len()
+    while s < e {
+        let b = bytes[s]
+        if b == 118u8 || b == 86u8 || b == 32u8 || b == 9u8 || b == 13u8 || b == 10u8 { s += 1u64 }
+        else { break }
+    }
+    while e > s {
+        let b = bytes[e - 1u64]
+        if b == 118u8 || b == 86u8 || b == 32u8 || b == 9u8 || b == 13u8 || b == 10u8 { e -= 1u64 }
+        else { break }
+    }
+    (s, e)
+}
+
+priv fn semver_parse_uint(bytes: [u8]) -> Option<u64> {
+    if bytes.is_empty() { return .None }
+    let val = 0u64
+    let i = 0u64
+    while i < bytes.len() {
+        let b = bytes[i]
+        if b < 48u8 || b > 57u8 { return .None }
+        if val > 1844674407370955160u64 { return .None }
+        val = val * 10u64 + (b - 48u8).to_u64()
+        i += 1u64
+    }
+    .Some(val)
+}
+
+priv fn semver_cmp_u64(a: u64, b: u64) -> i32 {
+    if a < b { -1i32 } else if a > b { 1i32 } else { 0i32 }
+}
+
+priv fn semver_cmp_bytes(a: [u8], b: [u8]) -> i32 {
+    let mn = if a.len() < b.len() { a.len() } else { b.len() }
+    let i = 0u64
+    while i < mn {
+        if a[i] < b[i] { return -1i32 }
+        if a[i] > b[i] { return 1i32 }
+        i += 1u64
+    }
+    semver_cmp_u64(a.len(), b.len())
+}
+
+/// Parses `raw` into `(major, minor, patch, pre_start, pre_end)` relative to `raw`.
+priv fn semver_split(raw: [u8]) -> Option<(u64, u64, u64, u64, u64)> {
+    let (s, e) = semver_trim_len(raw)
+    if s >= e { return .None }
+    let no_build_end = e
+    let i = s
+    while i < e {
+        if raw[i] == 43u8 { no_build_end = i; break } // '+'
+        i += 1u64
+    }
+    let dash = no_build_end
+    i = s
+    while i < no_build_end {
+        if raw[i] == 45u8 { dash = i; break } // '-'
+        i += 1u64
+    }
+    let core = raw[s..dash]
+    let nums: Vec<u64> = []
+    let st = 0u64
+    i = 0u64
+    while i <= core.len() {
+        if i == core.len() || core[i] == 46u8 {
+            if semver_parse_uint(core[st..i]) is .Some(v) {
+                nums.push(v)
+            }
+            st = i + 1u64
+        }
+        i += 1u64
+    }
+    if nums.is_empty() { return .None }
+    let major = nums[0u64]
+    let minor = if nums.len() > 1u64 { nums[1u64] } else { 0u64 }
+    let patch = if nums.len() > 2u64 { nums[2u64] } else { 0u64 }
+    let pre_s = if dash < no_build_end { dash + 1u64 } else { no_build_end }
+    .Some((major, minor, patch, pre_s, no_build_end))
+}
+
+/// Compares two SemVer 2.0.0 ASCII strings. Returns -1, 0, or 1; returns -2 if either is invalid.
+@export("vcore_semver_compare")
+pub fn semver_compare(lhs: [u8], rhs: [u8]) -> i32 {
+    let l_parsed = semver_split(lhs)
+    let r_parsed = semver_split(rhs)
+    let (lm, ln, lp, lps, lpe) = if l_parsed is .Some(t) { t } else { return -2i32 }
+    let (rm, rn, rp, rps, rpe) = if r_parsed is .Some(t) { t } else { return -2i32 }
+
+    let c = semver_cmp_u64(lm, rm)
+    if c != 0i32 { return c }
+    c = semver_cmp_u64(ln, rn)
+    if c != 0i32 { return c }
+    c = semver_cmp_u64(lp, rp)
+    if c != 0i32 { return c }
+
+    let l_has_pre = lps < lpe
+    let r_has_pre = rps < rpe
+    if l_has_pre && !r_has_pre { return -1i32 }
+    if !l_has_pre && r_has_pre { return 1i32 }
+    if !l_has_pre && !r_has_pre { return 0i32 }
+
+    // Compare dot-separated pre-release identifiers
+    let ls: Vec<u64> = []
+    let le: Vec<u64> = []
+    let st = lps
+    let i = lps
+    while i <= lpe {
+        if i == lpe || lhs[i] == 46u8 {
+            if i > st { ls.push(st); le.push(i) }
+            st = i + 1u64
+        }
+        i += 1u64
+    }
+    let rs: Vec<u64> = []
+    let re: Vec<u64> = []
+    st = rps
+    i = rps
+    while i <= rpe {
+        if i == rpe || rhs[i] == 46u8 {
+            if i > st { rs.push(st); re.push(i) }
+            st = i + 1u64
+        }
+        i += 1u64
+    }
+    let mn = if ls.len() < rs.len() { ls.len() } else { rs.len() }
+    i = 0u64
+    while i < mn {
+        let lp_tok = lhs[ls[i]..le[i]]
+        let rp_tok = rhs[rs[i]..re[i]]
+        let ln_opt = semver_parse_uint(lp_tok)
+        let rn_opt = semver_parse_uint(rp_tok)
+        if ln_opt is .Some(a) && rn_opt is .Some(b) {
+            let nc = semver_cmp_u64(a, b)
+            if nc != 0i32 { return nc }
+        } else if ln_opt is .Some(_) {
+            return -1i32
+        } else if rn_opt is .Some(_) {
+            return 1i32
+        } else {
+            let sc = semver_cmp_bytes(lp_tok, rp_tok)
+            if sc != 0i32 { return sc }
+        }
+        i += 1u64
+    }
+    semver_cmp_u64(ls.len(), rs.len())
+}
+
+@export("vcore_semver_is_newer")
+pub fn semver_is_newer(candidate: [u8], current: [u8]) -> u8 {
+    let c = semver_compare(candidate, current)
+    if c == 1i32 { return 1u8 }
+    if c == -2i32 {
+        if semver_split(candidate) is .Some(_) && !(semver_split(current) is .Some(_)) {
+            return 1u8
+        }
+    }
+    0u8
+}
+
+test "semver comparisons" {
+    assert semver_compare(b"v3.4.7", b"3.4.6") == 1i32
+    assert semver_compare(b"1.0.0-beta.1", b"1.0.0") == -1i32
+    assert semver_compare(b"1.0.0-beta.2", b"1.0.0-beta.10") == -1i32
+    assert semver_compare(b"1.0.0+build1", b"1.0.0+build2") == 0i32
+    assert semver_compare(b"1.0.0-alpha.1", b"1.0.0-alpha.beta") == -1i32
+    assert semver_is_newer(b"3.5.0", b"3.4.7") == 1u8
+    assert semver_is_newer(b"3.4.7-beta.1", b"3.4.7") == 0u8
+}

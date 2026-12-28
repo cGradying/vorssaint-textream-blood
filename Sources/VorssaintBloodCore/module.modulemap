@@ -1,0 +1,4 @@
+module VorssaintBloodCore {
+    header "include/vorssaint_core.h"
+    export *
+}

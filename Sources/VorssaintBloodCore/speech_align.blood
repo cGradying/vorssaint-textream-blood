@@ -1,0 +1,713 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Unified Blood v0.0.25 core: Teleprompter fuzzy alignment, cue scanner, and RTL/LTR direction.
+
+namespace vorssaint_core
+
+@derive(Copy)
+priv struct WordMeta {
+    orig_len: u64
+    alnum_start: u64
+    alnum_len: u64
+    starts_bracket: bool
+    ends_bracket: bool
+    has_close_bracket: bool
+}
+
+priv fn to_char_or_space(cp: u32) -> std.text.Char {
+    std.text.Char.check(cp) ?? std.text.Char(32u32)
+}
+
+priv fn is_alnum_cp(cp: u32) -> bool {
+    if cp < 128u32 {
+        std.text.is_ascii_alnum(cp.to_u8())
+    } else {
+        std.text.is_alphanumeric(to_char_or_space(cp))
+    }
+}
+
+priv fn is_alpha_cp(cp: u32) -> bool {
+    if cp < 128u32 {
+        std.text.is_ascii_alpha(cp.to_u8())
+    } else {
+        std.text.is_alphabetic(to_char_or_space(cp))
+    }
+}
+
+priv fn is_space_cp(cp: u32) -> bool {
+    if cp < 128u32 {
+        std.text.is_ascii_space(cp.to_u8())
+    } else {
+        std.text.is_whitespace(to_char_or_space(cp))
+    }
+}
+
+priv fn lower_cp(cp: u32) -> u32 {
+    if cp < 128u32 {
+        if cp >= 65u32 && cp <= 90u32 { cp + 32u32 } else { cp }
+    } else {
+        std.text.lower_char(to_char_or_space(cp))
+    }
+}
+
+priv fn wraps_individually(cp: u32) -> bool {
+    (cp >= 0x4E00u32 && cp <= 0x9FFFu32)
+        || (cp >= 0x3400u32 && cp <= 0x4DBFu32)
+        || (cp >= 0x3040u32 && cp <= 0x309Fu32)
+        || (cp >= 0x30A0u32 && cp <= 0x30FFu32)
+}
+
+priv fn is_rtl_script(cp: u32) -> bool {
+    (cp >= 0x0590u32 && cp <= 0x05FFu32)
+        || (cp >= 0x0600u32 && cp <= 0x06FFu32)
+        || (cp >= 0x0700u32 && cp <= 0x07BFu32)
+        || (cp >= 0x07C0u32 && cp <= 0x07FFu32)
+        || (cp >= 0x0800u32 && cp <= 0x085Fu32)
+        || (cp >= 0x0870u32 && cp <= 0x08FFu32)
+        || (cp >= 0xFB50u32 && cp <= 0xFDFFu32)
+        || (cp >= 0xFE70u32 && cp <= 0xFEFFu32)
+        || (cp >= 0x1E800u32 && cp <= 0x1E8DFu32)
+        || (cp >= 0x1E900u32 && cp <= 0x1E95Fu32)
+        || (cp >= 0x1EE00u32 && cp <= 0x1EEFFu32)
+}
+
+priv fn decode_utf8_at(bytes: [u8], i: u64) -> (u32, u64) {
+    let b0 = bytes[i].to_u32()
+    if b0 < 0x80u32 { return (b0, i + 1u64) }
+    let n = bytes.len()
+    if b0 >= 0xC2u32 && b0 <= 0xDFu32 && i + 1u64 < n {
+        let b1 = bytes[i + 1u64].to_u32()
+        if (b1 & 0xC0u32) == 0x80u32 {
+            return (((b0 & 0x1Fu32) << 6u32) | (b1 & 0x3Fu32), i + 2u64)
+        }
+    }
+    if b0 >= 0xE0u32 && b0 <= 0xEFu32 && i + 2u64 < n {
+        let b1 = bytes[i + 1u64].to_u32()
+        let b2 = bytes[i + 2u64].to_u32()
+        if (b1 & 0xC0u32) == 0x80u32 && (b2 & 0xC0u32) == 0x80u32 {
+            return (((b0 & 0x0Fu32) << 12u32) | ((b1 & 0x3Fu32) << 6u32) | (b2 & 0x3Fu32), i + 3u64)
+        }
+    }
+    if b0 >= 0xF0u32 && b0 <= 0xF4u32 && i + 3u64 < n {
+        let b1 = bytes[i + 1u64].to_u32()
+        let b2 = bytes[i + 2u64].to_u32()
+        let b3 = bytes[i + 3u64].to_u32()
+        if (b1 & 0xC0u32) == 0x80u32 && (b2 & 0xC0u32) == 0x80u32 && (b3 & 0xC0u32) == 0x80u32 {
+            return (((b0 & 0x07u32) << 18u32) | ((b1 & 0x3Fu32) << 12u32) | ((b2 & 0x3Fu32) << 6u32) | (b3 & 0x3Fu32), i + 4u64)
+        }
+    }
+    (0xFFFDu32, i + 1u64)
+}
+
+priv fn decode_lower_scalars(bytes: [u8], skip_chars: u64, mut out: Vec<u32>) {
+    out.clear()
+    let i = 0u64
+    let seen = 0u64
+    let n = bytes.len()
+    while i < n {
+        let (cp, next_i) = decode_utf8_at(bytes, i)
+        i = next_i
+        if seen < skip_chars {
+            seen += 1u64
+        } else {
+            out.push(lower_cp(cp))
+        }
+    }
+}
+
+priv fn decode_spoken_alnum(bytes: [u8], mut out: Vec<u32>) {
+    out.clear()
+    let i = 0u64
+    let n = bytes.len()
+    while i < n {
+        let (cp, next_i) = decode_utf8_at(bytes, i)
+        i = next_i
+        let lc = lower_cp(cp)
+        if is_alnum_cp(lc) { out.push(lc) }
+    }
+}
+
+priv fn char_level_match(src: [u32], spk: [u32]) -> u64 {
+    let src_len = src.len()
+    let spk_len = spk.len()
+    let si = 0u64
+    let ri = 0u64
+    let last_good = 0u64
+
+    while si < src_len && ri < spk_len {
+        let sc = src[si]
+        let rc = spk[ri]
+
+        if sc == 91u32 {
+            let k = si
+            let closed = false
+            while k < src_len {
+                if src[k] == 93u32 {
+                    si = k + 1u64
+                    last_good = si
+                    closed = true
+                    break
+                }
+                k += 1u64
+            }
+            if closed { continue }
+        }
+
+        if !is_alnum_cp(sc) {
+            si += 1u64
+            continue
+        }
+        if !is_alnum_cp(rc) {
+            ri += 1u64
+            continue
+        }
+
+        if sc == rc {
+            si += 1u64
+            ri += 1u64
+            last_good = si
+        } else {
+            let found = false
+            if ri + 1u64 < spk_len {
+                let rem_r = spk_len - ri - 1u64
+                let max_skip_r = if rem_r < 5u64 { rem_r } else { 5u64 }
+                let skip_r = 1u64
+                while skip_r <= max_skip_r {
+                    if spk[ri + skip_r] == sc {
+                        ri += skip_r
+                        found = true
+                        break
+                    }
+                    skip_r += 1u64
+                }
+            }
+            if found { continue }
+
+            if si + 1u64 < src_len {
+                let rem_s = src_len - si - 1u64
+                let max_skip_s = if rem_s < 5u64 { rem_s } else { 5u64 }
+                let skip_s = 1u64
+                while skip_s <= max_skip_s {
+                    if src[si + skip_s] == rc {
+                        si += skip_s
+                        found = true
+                        break
+                    }
+                    skip_s += 1u64
+                }
+            }
+            if found { continue }
+
+            ri += 1u64
+        }
+    }
+
+    while si < src_len {
+        if src[si] == 91u32 {
+            let k = si
+            let closed = false
+            while k < src_len {
+                if src[k] == 93u32 {
+                    si = k + 1u64
+                    last_good = si
+                    closed = true
+                    break
+                }
+                k += 1u64
+            }
+            if !closed { break }
+        } else if !is_alnum_cp(src[si]) {
+            si += 1u64
+            last_good = si
+        } else {
+            break
+        }
+    }
+
+    last_good
+}
+
+priv fn push_word_meta(
+    scalars: [u32],
+    start: u64,
+    end: u64,
+    mut metas: Vec<WordMeta>,
+    mut alnum_buf: Vec<u32>,
+) {
+    if end <= start { return }
+    let alnum_start = alnum_buf.len()
+    let has_close = false
+    let i = start
+    while i < end {
+        let cp = scalars[i]
+        if cp == 93u32 { has_close = true }
+        if is_alnum_cp(cp) { alnum_buf.push(cp) }
+        i += 1u64
+    }
+    let meta = WordMeta {
+        orig_len: end - start
+        alnum_start: alnum_start
+        alnum_len: alnum_buf.len() - alnum_start
+        starts_bracket: scalars[start] == 91u32
+        ends_bracket: scalars[end - 1u64] == 93u32
+        has_close_bracket: has_close
+    }
+    metas.push(move meta)
+}
+
+priv fn parse_source_words(src: [u32], mut metas: Vec<WordMeta>, mut alnum_buf: Vec<u32>) {
+    metas.clear()
+    alnum_buf.clear()
+    let n = src.len()
+    let start = 0u64
+    let i = 0u64
+    while i < n {
+        if src[i] == 32u32 {
+            if i > start { push_word_meta(src, start, i, mut metas, mut alnum_buf) }
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    if n > start { push_word_meta(src, start, n, mut metas, mut alnum_buf) }
+}
+
+priv fn parse_spoken_words(
+    raw_bytes: [u8],
+    mut metas: Vec<WordMeta>,
+    mut alnum_buf: Vec<u32>,
+    mut tmp_scalars: Vec<u32>,
+) {
+    metas.clear()
+    alnum_buf.clear()
+    decode_lower_scalars(raw_bytes, 0u64, mut tmp_scalars)
+    let n = tmp_scalars.len()
+    let i = 0u64
+    while i < n {
+        while i < n && is_space_cp(tmp_scalars[i]) { i += 1u64 }
+        if i >= n { break }
+
+        if tmp_scalars[i] == 91u32 {
+            let k = i
+            let found_close = false
+            while k < n {
+                if tmp_scalars[k] == 93u32 {
+                    push_word_meta(tmp_scalars, i, k + 1u64, mut metas, mut alnum_buf)
+                    i = k + 1u64
+                    found_close = true
+                    break
+                }
+                k += 1u64
+            }
+            if found_close { continue }
+        }
+
+        if wraps_individually(tmp_scalars[i]) {
+            push_word_meta(tmp_scalars, i, i + 1u64, mut metas, mut alnum_buf)
+            i += 1u64
+            continue
+        }
+
+        let start = i
+        while i < n && !is_space_cp(tmp_scalars[i]) && !wraps_individually(tmp_scalars[i]) {
+            if tmp_scalars[i] == 91u32 {
+                let k = i
+                let has_close = false
+                while k < n {
+                    if tmp_scalars[k] == 93u32 { has_close = true; break }
+                    k += 1u64
+                }
+                if has_close && i > start { break }
+            }
+            i += 1u64
+        }
+        push_word_meta(tmp_scalars, start, i, mut metas, mut alnum_buf)
+    }
+}
+
+priv fn alnum_eq(a_buf: [u32], a: WordMeta, b_buf: [u32], b: WordMeta) -> bool {
+    if a.alnum_len != b.alnum_len { return false }
+    let i = 0u64
+    while i < a.alnum_len {
+        if a_buf[a.alnum_start + i] != b_buf[b.alnum_start + i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn alnum_has_prefix(hay_buf: [u32], hay: WordMeta, pre_buf: [u32], pre: WordMeta) -> bool {
+    if pre.alnum_len > hay.alnum_len { return false }
+    let i = 0u64
+    while i < pre.alnum_len {
+        if hay_buf[hay.alnum_start + i] != pre_buf[pre.alnum_start + i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn edit_distance(a_buf: [u32], a: WordMeta, b_buf: [u32], b: WordMeta, mut dp: Vec<u64>) -> u64 {
+    let alen = a.alnum_len
+    let blen = b.alnum_len
+    dp.clear()
+    let j = 0u64
+    while j <= blen { dp.push(j); j += 1u64 }
+    let i = 1u64
+    while i <= alen {
+        let prev = dp[0u64]
+        dp[0u64] = i
+        let ac = a_buf[a.alnum_start + i - 1u64]
+        let k = 1u64
+        while k <= blen {
+            let temp = dp[k]
+            let bc = b_buf[b.alnum_start + k - 1u64]
+            if ac == bc {
+                dp[k] = prev
+            } else {
+                let m = prev
+                if dp[k] < m { m = dp[k] }
+                if dp[k - 1u64] < m { m = dp[k - 1u64] }
+                dp[k] = m + 1u64
+            }
+            prev = temp
+            k += 1u64
+        }
+        i += 1u64
+    }
+    dp[blen]
+}
+
+priv fn is_fuzzy_match(a_buf: [u32], a: WordMeta, b_buf: [u32], b: WordMeta, mut dp: Vec<u64>) -> bool {
+    if a.alnum_len == 0u64 || b.alnum_len == 0u64 { return false }
+    if alnum_eq(a_buf, a, b_buf, b) { return true }
+    let shorter = if a.alnum_len < b.alnum_len { a.alnum_len } else { b.alnum_len }
+    if shorter >= 3u64 {
+        if alnum_has_prefix(a_buf, a, b_buf, b) || alnum_has_prefix(b_buf, b, a_buf, a) { return true }
+        let shared = 0u64
+        while shared < shorter && a_buf[a.alnum_start + shared] == b_buf[b.alnum_start + shared] {
+            shared += 1u64
+        }
+        let needed = (shorter * 3u64) / 5u64
+        let min_shared = if needed > 3u64 { needed } else { 3u64 }
+        if shared >= min_shared { return true }
+    }
+    let dist = edit_distance(a_buf, a, b_buf, b, mut dp)
+    if shorter <= 2u64 { return false }
+    if shorter <= 4u64 { return dist <= 1u64 }
+    if shorter <= 8u64 { return dist <= 2u64 }
+    let longer = if a.alnum_len > b.alnum_len { a.alnum_len } else { b.alnum_len }
+    dist <= longer / 3u64
+}
+
+priv fn is_annotation_word(m: WordMeta) -> bool {
+    (m.starts_bracket && m.ends_bracket) || m.alnum_len == 0u64
+}
+
+priv fn word_level_match(
+    src_metas: [WordMeta],
+    src_alnum: [u32],
+    spk_metas: [WordMeta],
+    spk_alnum: [u32],
+    mut closing_after: Vec<bool>,
+    mut dp: Vec<u64>,
+) -> u64 {
+    let sn = src_metas.len()
+    let rn = spk_metas.len()
+    closing_after.clear()
+    let k = 0u64
+    while k < sn { closing_after.push(false); k += 1u64 }
+    let seen_close = false
+    let rev = sn
+    while rev > 0u64 {
+        rev -= 1u64
+        if src_metas[rev].has_close_bracket { seen_close = true }
+        closing_after[rev] = seen_close
+    }
+
+    let si = 0u64
+    let ri = 0u64
+    let matched_chars = 0u64
+    let inside_annotation = false
+
+    while si < sn && ri < rn {
+        let sm = src_metas[si]
+        let begins = sm.starts_bracket && closing_after[si]
+        let skips = inside_annotation || begins || is_annotation_word(sm)
+        if skips {
+            if begins { inside_annotation = true }
+            if sm.has_close_bracket { inside_annotation = false }
+            matched_chars += sm.orig_len
+            if si + 1u64 < sn { matched_chars += 1u64 }
+            si += 1u64
+            continue
+        }
+
+        let rm = spk_metas[ri]
+        if is_fuzzy_match(src_alnum, sm, spk_alnum, rm, mut dp) {
+            matched_chars += sm.orig_len
+            si += 1u64
+            ri += 1u64
+            if si < sn { matched_chars += 1u64 }
+        } else {
+            let found_spk = false
+            if ri + 1u64 < rn {
+                let rem_r = rn - ri - 1u64
+                let max_spk = if rem_r < 5u64 { rem_r } else { 5u64 }
+                let skip = 1u64
+                while skip <= max_spk {
+                    if is_fuzzy_match(src_alnum, sm, spk_alnum, spk_metas[ri + skip], mut dp) {
+                        ri += skip
+                        found_spk = true
+                        break
+                    }
+                    skip += 1u64
+                }
+            }
+            if found_spk { continue }
+
+            let found_src = false
+            if si + 1u64 < sn {
+                let rem_s = sn - si - 1u64
+                let max_src = if rem_s < 5u64 { rem_s } else { 5u64 }
+                let skip = 1u64
+                while skip <= max_src {
+                    if is_fuzzy_match(src_alnum, src_metas[si + skip], spk_alnum, rm, mut dp) {
+                        let s = 0u64
+                        while s < skip {
+                            matched_chars += src_metas[si + s].orig_len + 1u64
+                            s += 1u64
+                        }
+                        si += skip
+                        found_src = true
+                        break
+                    }
+                    skip += 1u64
+                }
+            }
+            if found_src { continue }
+
+            if sm.alnum_len == 0u64 {
+                matched_chars += sm.orig_len
+                if si + 1u64 < sn { matched_chars += 1u64 }
+                si += 1u64
+                continue
+            }
+
+            ri += 1u64
+        }
+    }
+
+    while si < sn {
+        let sm = src_metas[si]
+        let begins = sm.starts_bracket && closing_after[si]
+        let skips = inside_annotation || begins || is_annotation_word(sm)
+        if !skips { break }
+        if begins { inside_annotation = true }
+        if sm.has_close_bracket { inside_annotation = false }
+        matched_chars += sm.orig_len
+        if si + 1u64 < sn { matched_chars += 1u64 }
+        si += 1u64
+    }
+
+    matched_chars
+}
+
+priv fn best_offset_impl(char_res: u64, word_res: u64, tolerance: u64) -> u64 {
+    let diff = if char_res >= word_res { char_res - word_res } else { word_res - char_res }
+    if diff <= tolerance {
+        (char_res + word_res) / 2u64
+    } else if char_res >= word_res {
+        char_res
+    } else {
+        word_res
+    }
+}
+
+pub fn speech_match_internal(source_utf8: [u8], match_start_offset: u64, spoken_utf8: [u8]) -> (u64, u64, u64) {
+    let src_scalars: Vec<u32> = []
+    decode_lower_scalars(source_utf8, match_start_offset, mut src_scalars)
+
+    let spk_alnum_chars: Vec<u32> = []
+    decode_spoken_alnum(spoken_utf8, mut spk_alnum_chars)
+
+    let char_res = char_level_match(src_scalars, spk_alnum_chars)
+
+    let src_metas: Vec<WordMeta> = []
+    let src_word_alnum: Vec<u32> = []
+    parse_source_words(src_scalars, mut src_metas, mut src_word_alnum)
+
+    let spk_metas: Vec<WordMeta> = []
+    let spk_word_alnum: Vec<u32> = []
+    let tmp_scalars: Vec<u32> = []
+    parse_spoken_words(spoken_utf8, mut spk_metas, mut spk_word_alnum, mut tmp_scalars)
+
+    let closing_after: Vec<bool> = []
+    let dp: Vec<u64> = []
+    let word_res = word_level_match(src_metas, src_word_alnum, spk_metas, spk_word_alnum, mut closing_after, mut dp)
+    let best = best_offset_impl(char_res, word_res, 20u64)
+    (char_res, word_res, best)
+}
+
+@export("vcore_speech_best_offset")
+pub fn speech_best_offset(char_res: u64, word_res: u64, tolerance: u64) -> u64 {
+    best_offset_impl(char_res, word_res, tolerance)
+}
+
+@export("vcore_speech_should_commit")
+pub fn speech_should_commit(
+    char_res: u64,
+    word_res: u64,
+    current: u64,
+    raw_candidate: u64,
+    candidate: u64,
+    confirmed: u8,
+) -> u8 {
+    let both = char_res > 0u64 && word_res > 0u64
+    let skipped = candidate > raw_candidate
+    let small = candidate >= current && (candidate - current) <= 15u64
+    if both || skipped || confirmed != 0u8 || small { 1u8 } else { 0u8 }
+}
+
+@export("vcore_speech_match_step")
+pub fn speech_match_step(
+    source_utf8: [u8],
+    match_start_offset: u64,
+    spoken_utf8: [u8],
+    mut out: [u64],
+) -> u64 {
+    let (char_res, word_res, best) = speech_match_internal(source_utf8, match_start_offset, spoken_utf8)
+    if out.len() >= 3u64 {
+        out[0u64] = char_res
+        out[1u64] = word_res
+        out[2u64] = best
+    }
+    best
+}
+
+/// Returns 0 = leftToRight, 1 = rightToLeft, 2 = natural.
+/// Ignores bracketed teleprompter cues such as `[pause]`.
+@export("vcore_speech_text_direction")
+pub fn speech_text_direction(text_utf8: [u8]) -> u8 {
+    let i = 0u64
+    let n = text_utf8.len()
+    let inside = false
+    while i < n {
+        let (cp, next_i) = decode_utf8_at(text_utf8, i)
+        i = next_i
+        if cp == 91u32 { inside = true; continue }
+        if cp == 93u32 && inside { inside = false; continue }
+        if inside || !is_alpha_cp(cp) { continue }
+        return if is_rtl_script(cp) { 1u8 } else { 0u8 }
+    }
+    2u8
+}
+
+/// Computes the scalar index after skipping any annotation ranges and leading whitespace.
+/// `starts` and `ends` are parallel half-open ranges `[start, end)`.
+@export("vcore_speech_advance_past_annotations")
+pub fn speech_advance_past_annotations(
+    text_utf8: [u8],
+    starts: [u64],
+    ends: [u64],
+    from_offset: u64,
+) -> u64 {
+    let scalars: Vec<u32> = []
+    decode_lower_scalars(text_utf8, 0u64, mut scalars)
+    let total = scalars.len()
+    let rc = if starts.len() < ends.len() { starts.len() } else { ends.len() }
+    let current = if from_offset > total { total } else { from_offset }
+    let skipped = false
+
+    while current < total {
+        let hit = false
+        let r = 0u64
+        while r < rc {
+            if current >= starts[r] && current < ends[r] {
+                current = ends[r]
+                skipped = true
+                hit = true
+                break
+            }
+            r += 1u64
+        }
+        if hit { continue }
+
+        let next = current
+        while next < total && is_space_cp(scalars[next]) {
+            next += 1u64
+        }
+
+        let hit_after = false
+        r = 0u64
+        while r < rc {
+            if starts[r] == next {
+                current = ends[r]
+                skipped = true
+                hit_after = true
+                break
+            }
+            r += 1u64
+        }
+        if hit_after { continue }
+
+        return if skipped { next } else { current }
+    }
+
+    current
+}
+
+/// Scans `[...]` annotation ranges in single-scalar UTF-8 text.
+/// Writes half-open scalar index pairs `[start, end)` into `out_starts` and `out_ends`.
+/// Returns total ranges found (caller checks `count <= out_starts.len()`).
+@export("vcore_speech_annotation_ranges")
+pub fn speech_annotation_ranges(
+    text_utf8: [u8],
+    mut out_starts: [u64],
+    mut out_ends: [u64],
+) -> u64 {
+    let cap = if out_starts.len() < out_ends.len() { out_starts.len() } else { out_ends.len() }
+    let i = 0u64
+    let n = text_utf8.len()
+    let scalar_idx = 0u64
+    let has_open = false
+    let open_idx = 0u64
+    let count = 0u64
+    while i < n {
+        let (cp, next_i) = decode_utf8_at(text_utf8, i)
+        i = next_i
+        if cp == 91u32 && !has_open {
+            has_open = true
+            open_idx = scalar_idx
+        } else if cp == 93u32 && has_open {
+            if count < cap {
+                out_starts[count] = open_idx
+                out_ends[count] = scalar_idx + 1u64
+            }
+            count += 1u64
+            has_open = false
+        }
+        scalar_idx += 1u64
+    }
+    count
+}
+
+test "speech_align cues, fuzzy, and direction" {
+    let (c, w, b) = speech_match_internal(b"Intro [pause] Hello world today", 6u64, b"hello world")
+    assert c > 0u64 && w > 0u64 && b >= c
+    assert speech_text_direction(b"[cue] Hello") == 0u8
+    assert speech_text_direction(b"[cue] \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7") == 1u8
+    assert speech_text_direction(b"[cue] 123") == 2u8
+    let s = [0u64, 0u64, 0u64, 0u64]
+    let e = [0u64, 0u64, 0u64, 0u64]
+    let rc = speech_annotation_ranges(b"Hi [pause] there [smile]!", mut s, mut e)
+    assert rc == 2u64
+    assert s[0] == 3u64 && e[0] == 10u64
+    assert s[1] == 17u64 && e[1] == 24u64
+}
+
+test "speech_align property: best_offset stays bounded" (seed: u64, mut random: std.Tape) {
+    let a = random.pick(10000u64)
+    let b = random.pick(10000u64)
+    let tol = random.pick(200u64)
+    let r = best_offset_impl(a, b, tol)
+    let lo = if a < b { a } else { b }
+    let hi = if a > b { a } else { b }
+    assert r >= lo && r <= hi
+}

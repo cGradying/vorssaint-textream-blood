@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Blood v0.0.25 Clipboard History real-time multi-token search scorer.
+
+namespace vorssaint_core
+
+priv fn cb_is_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+priv fn cb_word_match_score(text: [u8], token: [u8]) -> i64 {
+    let tlen = token.len()
+    let n = text.len()
+    let i = 0u64
+    let is_prefix = false
+    while i < n {
+        while i < n && cb_is_ws(text[i]) { i += 1u64 }
+        if i >= n { break }
+        let s = i
+        while i < n && !cb_is_ws(text[i]) { i += 1u64 }
+        let word = text[s..i]
+        if word.len() == tlen && slice_eq(word, token) {
+            return 140i64
+        }
+        if !is_prefix && word.len() >= tlen && slice_starts_with(word, token) {
+            is_prefix = true
+        }
+    }
+    if is_prefix { 80i64 } else { 40i64 }
+}
+
+/// Scores one normalized ASCII clipboard entry against a normalized ASCII query.
+/// Returns `-1` if any token is missing; otherwise exact ClipboardHistorySearch score.
+@export("vcore_clip_score_ascii")
+pub fn clip_score_ascii(text: [u8], query: [u8], is_pinned: u8, has_words: u8) -> i64 {
+    let q_starts: Vec<u64> = []
+    let q_ends: Vec<u64> = []
+    let i = 0u64
+    while i < query.len() {
+        while i < query.len() && cb_is_ws(query[i]) { i += 1u64 }
+        if i >= query.len() { break }
+        let s = i
+        while i < query.len() && !cb_is_ws(query[i]) { i += 1u64 }
+        q_starts.push(s)
+        q_ends.push(i)
+    }
+    if q_starts.is_empty() { return 0i64 }
+
+    let ti = 0u64
+    while ti < q_starts.len() {
+        if !bytes_contain(text, query[q_starts[ti]..q_ends[ti]]) {
+            return -1i64
+        }
+        ti += 1u64
+    }
+
+    let score = if is_pinned != 0u8 { 30i64 } else { 0i64 }
+    if has_words != 0u8 && slice_eq(text, query) { score += 1200i64 }
+    if slice_starts_with(text, query) { score += 900i64 }
+    if bytes_contain(text, query) { score += 700i64 }
+
+    ti = 0u64
+    while ti < q_starts.len() {
+        if has_words == 0u8 {
+            score += 40i64
+        } else {
+            score += cb_word_match_score(text, query[q_starts[ti]..q_ends[ti]])
+        }
+        ti += 1u64
+    }
+    score
+}
+
+/// Batch-scores packed normalized ASCII clipboard candidates in one C call.
+@export("vcore_clip_rank_batch")
+pub fn clip_rank_batch(
+    texts_buf: [u8],
+    text_starts: [u64],
+    text_lens: [u64],
+    pinned_flags: [u8],
+    has_words_flags: [u8],
+    query: [u8],
+    mut out_scores: [i64],
+) -> u64 {
+    let q_starts: Vec<u64> = []
+    let q_ends: Vec<u64> = []
+    let qi = 0u64
+    while qi < query.len() {
+        while qi < query.len() && cb_is_ws(query[qi]) { qi += 1u64 }
+        if qi >= query.len() { break }
+        let s = qi
+        while qi < query.len() && !cb_is_ws(query[qi]) { qi += 1u64 }
+        q_starts.push(s)
+        q_ends.push(qi)
+    }
+
+    let count = text_starts.len()
+    if text_lens.len() < count { count = text_lens.len() }
+    if pinned_flags.len() < count { count = pinned_flags.len() }
+    if has_words_flags.len() < count { count = has_words_flags.len() }
+    if out_scores.len() < count { count = out_scores.len() }
+
+    let matches = 0u64
+    let r = 0u64
+    while r < count {
+        let s = text_starts[r]
+        let l = text_lens[r]
+        if s <= texts_buf.len() && l <= texts_buf.len() - s {
+            let text = texts_buf[s..s + l]
+            let ok = true
+            let ti = 0u64
+            while ti < q_starts.len() {
+                if !bytes_contain(text, query[q_starts[ti]..q_ends[ti]]) {
+                    ok = false
+                    break
+                }
+                ti += 1u64
+            }
+            if !ok {
+                out_scores[r] = -1i64
+            } else {
+                let sc = if pinned_flags[r] != 0u8 { 30i64 } else { 0i64 }
+                let hw = has_words_flags[r] != 0u8
+                if q_starts.len() > 0u64 {
+                    if hw && slice_eq(text, query) { sc += 1200i64 }
+                    if slice_starts_with(text, query) { sc += 900i64 }
+                    if bytes_contain(text, query) { sc += 700i64 }
+                    ti = 0u64
+                    while ti < q_starts.len() {
+                        if !hw { sc += 40i64 }
+                        else { sc += cb_word_match_score(text, query[q_starts[ti]..q_ends[ti]]) }
+                        ti += 1u64
+                    }
+                }
+                out_scores[r] = sc
+                matches += 1u64
+            }
+        } else {
+            out_scores[r] = -1i64
+        }
+        r += 1u64
+    }
+    matches
+}
+
+test "clipboard multi-token scoring" {
+    assert clip_score_ascii(b"hello world", b"hello", 1u8, 1u8) == 30i64 + 900i64 + 700i64 + 140i64
+    assert clip_score_ascii(b"hello world", b"hel", 0u8, 1u8) == 900i64 + 700i64 + 80i64
+    assert clip_score_ascii(b"hello world", b"missing", 0u8, 1u8) == -1i64
+    assert clip_score_ascii(b"hello world", b"wor", 0u8, 0u8) == 700i64 + 40i64
+}

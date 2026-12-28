@@ -1,0 +1,476 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Blood v0.0.25 Command Bar fuzzy scorer, batch ranker, and ASCII highlight finder.
+
+namespace vorssaint_core
+
+priv fn slice_eq(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    let i = 0u64
+    let n = a.len()
+    while i < n {
+        if a[i] != b[i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn slice_starts_with(hay: [u8], pre: [u8]) -> bool {
+    if pre.len() > hay.len() { return false }
+    let i = 0u64
+    let n = pre.len()
+    while i < n {
+        if hay[i] != pre[i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn bytes_contain(hay: [u8], needle: [u8]) -> bool {
+    let nlen = needle.len()
+    if nlen == 0u64 { return true }
+    let hlen = hay.len()
+    if nlen > hlen { return false }
+    let first = needle[0u64]
+    let limit = hlen - nlen
+    let start = 0u64
+    while start <= limit {
+        if hay[start] == first {
+            let off = 1u64
+            while off < nlen && hay[start + off] == needle[off] {
+                off += 1u64
+            }
+            if off == nlen { return true }
+        }
+        start += 1u64
+    }
+    false
+}
+
+/// Checks if `needle` occurs inside `a + " " + b` (or just `a` when `b` is empty) with zero allocation.
+priv fn virtual_haystack_contains(a: [u8], b: [u8], needle: [u8]) -> bool {
+    if needle.len() == 0u64 { return true }
+    if b.len() == 0u64 { return bytes_contain(a, needle) }
+    if bytes_contain(a, needle) || bytes_contain(b, needle) { return true }
+    let alen = a.len()
+    let blen = b.len()
+    let nlen = needle.len()
+    let total = alen + 1u64 + blen
+    if nlen > total { return false }
+    let start = if alen + 1u64 > nlen { alen + 1u64 - nlen } else { 0u64 }
+    let max_start = alen
+    if max_start > total - nlen { max_start = total - nlen }
+    while start <= max_start {
+        let ok = true
+        let k = 0u64
+        while k < nlen {
+            let p = start + k
+            let ch = if p < alen { a[p] } else if p == alen { 32u8 } else { b[p - alen - 1u64] }
+            if ch != needle[k] { ok = false; break }
+            k += 1u64
+        }
+        if ok { return true }
+        start += 1u64
+    }
+    false
+}
+
+priv fn is_subsequence(needle: [u8], word: [u8]) -> bool {
+    let nlen = needle.len()
+    if nlen > word.len() { return false }
+    let ni = 0u64
+    let wi = 0u64
+    let wlen = word.len()
+    while wi < wlen && ni < nlen {
+        if word[wi] == needle[ni] { ni += 1u64 }
+        wi += 1u64
+    }
+    ni == nlen
+}
+
+priv fn is_adjacent_transposition(a: [u8], b: [u8]) -> bool {
+    let n = a.len()
+    if n != b.len() { return false }
+    let has_first = false
+    let first = 0u64
+    let swapped = false
+    let i = 0u64
+    while i < n {
+        if a[i] != b[i] {
+            if swapped { return false }
+            if !has_first {
+                has_first = true
+                first = i
+            } else {
+                if i != first + 1u64 || a[first] != b[i] || a[i] != b[first] {
+                    return false
+                }
+                swapped = true
+            }
+        }
+        i += 1u64
+    }
+    swapped
+}
+
+priv fn is_one_edit_apart(a: [u8], b: [u8]) -> bool {
+    let al = a.len()
+    let bl = b.len()
+    let diff = if al >= bl { al - bl } else { bl - al }
+    if diff > 1u64 { return false }
+    if slice_eq(a, b) { return true }
+    let i = 0u64
+    let j = 0u64
+    let edited = false
+    while i < al && j < bl {
+        if a[i] == b[j] {
+            i += 1u64
+            j += 1u64
+            continue
+        }
+        if edited { return false }
+        edited = true
+        if al == bl {
+            if i + 1u64 < al && j + 1u64 < bl && a[i] == b[j + 1u64] && a[i + 1u64] == b[j] {
+                i += 2u64
+                j += 2u64
+            } else {
+                i += 1u64
+                j += 1u64
+            }
+        } else if al > bl {
+            i += 1u64
+        } else {
+            j += 1u64
+        }
+    }
+    true
+}
+
+priv fn is_all_ascii_digits(s: [u8]) -> bool {
+    let i = 0u64
+    let n = s.len()
+    while i < n {
+        if s[i] < 48u8 || s[i] > 57u8 { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn append_space_words(bytes: [u8], mut starts: Vec<u64>, mut ends: Vec<u64>, mut is_kw: Vec<bool>, kw_flag: bool) {
+    let n = bytes.len()
+    let i = 0u64
+    while i < n {
+        while i < n && bytes[i] == 32u8 { i += 1u64 }
+        if i >= n { break }
+        let s = i
+        while i < n && bytes[i] != 32u8 { i += 1u64 }
+        starts.push(s)
+        ends.push(i)
+        is_kw.push(kw_flag)
+    }
+}
+
+priv fn score_token_ascii(
+    token: [u8],
+    token_is_fuzzy: bool,
+    title: [u8],
+    keywords: [u8],
+    w_starts: [u64],
+    w_ends: [u64],
+    w_is_kw: [bool],
+) -> i64 {
+    let tlen = token.len()
+    let best = -1i64
+    let wc = w_starts.len()
+    let i = 0u64
+    while i < wc {
+        let s = w_starts[i]
+        let e = w_ends[i]
+        let word = if w_is_kw[i] { keywords[s..e] } else { title[s..e] }
+        if slice_eq(word, token) { return 140i64 }
+        if slice_starts_with(word, token) && best < 80i64 { best = 80i64 }
+        i += 1u64
+    }
+    if best < 0i64 && virtual_haystack_contains(title, keywords, token) {
+        best = 44i64
+    }
+    if best >= 0i64 || !token_is_fuzzy || tlen < 3u64 {
+        return best
+    }
+    i = 0u64
+    while i < wc {
+        let s = w_starts[i]
+        let e = w_ends[i]
+        let word = if w_is_kw[i] { keywords[s..e] } else { title[s..e] }
+        if word.len() >= tlen && is_subsequence(token, word) { return 24i64 }
+        i += 1u64
+    }
+    i = 0u64
+    while i < wc {
+        let s = w_starts[i]
+        let e = w_ends[i]
+        let word = if w_is_kw[i] { keywords[s..e] } else { title[s..e] }
+        if word.len() == tlen && is_adjacent_transposition(token, word) { return 16i64 }
+        i += 1u64
+    }
+    if tlen < 4u64 { return -1i64 }
+    i = 0u64
+    while i < wc {
+        let s = w_starts[i]
+        let e = w_ends[i]
+        let word = if w_is_kw[i] { keywords[s..e] } else { title[s..e] }
+        let wl = word.len()
+        let diff = if wl >= tlen { wl - tlen } else { tlen - wl }
+        if diff <= 1u64 && is_one_edit_apart(token, word) { return 16i64 }
+        i += 1u64
+    }
+    -1i64
+}
+
+priv fn score_row_ascii(
+    title: [u8],
+    keywords: [u8],
+    query: [u8],
+    q_starts: [u64],
+    q_ends: [u64],
+    q_fuzzy: [bool],
+    mut w_starts: Vec<u64>,
+    mut w_ends: Vec<u64>,
+    mut w_is_kw: Vec<bool>,
+) -> (i64, u8) {
+    if query.len() == 0u64 || q_starts.len() == 0u64 { return (-1i64, 0u8) }
+    w_starts.clear()
+    w_ends.clear()
+    w_is_kw.clear()
+    append_space_words(title, mut w_starts, mut w_ends, mut w_is_kw, false)
+    if keywords.len() > 0u64 {
+        append_space_words(keywords, mut w_starts, mut w_ends, mut w_is_kw, true)
+    }
+
+    let score = 0i64
+    let qi = 0u64
+    while qi < q_starts.len() {
+        let tok = query[q_starts[qi]..q_ends[qi]]
+        let ts = score_token_ascii(tok, q_fuzzy[qi], title, keywords, w_starts, w_ends, w_is_kw)
+        if ts < 0i64 { return (-1i64, 0u8) }
+        score += ts
+        qi += 1u64
+    }
+
+    let tier = 1u8
+    if slice_eq(title, query) {
+        score += 1200i64
+        tier = 5u8
+    } else if slice_starts_with(title, query) {
+        score += 900i64
+        tier = 4u8
+    } else if bytes_contain(title, query) {
+        score += 700i64
+        tier = 3u8
+    } else if keywords.len() > 0u64 && bytes_contain(keywords, query) {
+        score += 350i64
+        tier = 2u8
+    }
+    (score, tier)
+}
+
+/// Scores a single normalized ASCII Command Bar row. Returns -1 when unmatched.
+@export("vcore_cb_score_ascii")
+pub fn cb_score_ascii(title: [u8], keywords: [u8], query: [u8]) -> i64 {
+    let q_starts: Vec<u64> = []
+    let q_ends: Vec<u64> = []
+    let q_fuzzy: Vec<bool> = []
+    let i = 0u64
+    while i < query.len() {
+        while i < query.len() && query[i] == 32u8 { i += 1u64 }
+        if i >= query.len() { break }
+        let s = i
+        while i < query.len() && query[i] != 32u8 { i += 1u64 }
+        q_starts.push(s)
+        q_ends.push(i)
+        q_fuzzy.push(!is_all_ascii_digits(query[s..i]))
+    }
+    let w_starts: Vec<u64> = []
+    let w_ends: Vec<u64> = []
+    let w_is_kw: Vec<bool> = []
+    let (score, _) = score_row_ascii(title, keywords, query, q_starts, q_ends, q_fuzzy, mut w_starts, mut w_ends, mut w_is_kw)
+    score
+}
+
+/// Batch-scores all packed ASCII Command Bar candidates in one C call.
+/// Writes `-1` into `out_scores[i]` and `0` into `out_tiers[i]` for non-matches.
+/// Returns the number of matching rows.
+@export("vcore_cb_rank_batch")
+pub fn cb_rank_batch(
+    titles_buf: [u8],
+    title_starts: [u64],
+    title_lens: [u64],
+    kw_buf: [u8],
+    kw_starts: [u64],
+    kw_lens: [u64],
+    query: [u8],
+    mut out_scores: [i64],
+    mut out_tiers: [u8],
+) -> u64 {
+    let q_starts: Vec<u64> = []
+    let q_ends: Vec<u64> = []
+    let q_fuzzy: Vec<bool> = []
+    let qi = 0u64
+    while qi < query.len() {
+        while qi < query.len() && query[qi] == 32u8 { qi += 1u64 }
+        if qi >= query.len() { break }
+        let s = qi
+        while qi < query.len() && query[qi] != 32u8 { qi += 1u64 }
+        q_starts.push(s)
+        q_ends.push(qi)
+        q_fuzzy.push(!is_all_ascii_digits(query[s..qi]))
+    }
+
+    let count = title_starts.len()
+    if title_lens.len() < count { count = title_lens.len() }
+    if kw_starts.len() < count { count = kw_starts.len() }
+    if kw_lens.len() < count { count = kw_lens.len() }
+    if out_scores.len() < count { count = out_scores.len() }
+    if out_tiers.len() < count { count = out_tiers.len() }
+
+    let w_starts: Vec<u64> = []
+    let w_ends: Vec<u64> = []
+    let w_is_kw: Vec<bool> = []
+    let matches = 0u64
+    let r = 0u64
+    while r < count {
+        let ts = title_starts[r]
+        let tl = title_lens[r]
+        let ks = kw_starts[r]
+        let kl = kw_lens[r]
+        if ts <= titles_buf.len() && tl <= titles_buf.len() - ts && ks <= kw_buf.len() && kl <= kw_buf.len() - ks {
+            let (sc, tr) = score_row_ascii(
+                titles_buf[ts..ts + tl],
+                kw_buf[ks..ks + kl],
+                query,
+                q_starts,
+                q_ends,
+                q_fuzzy,
+                mut w_starts,
+                mut w_ends,
+                mut w_is_kw,
+            )
+            out_scores[r] = sc
+            out_tiers[r] = tr
+            if sc >= 0i64 { matches += 1u64 }
+        } else {
+            out_scores[r] = -1i64
+            out_tiers[r] = 0u8
+        }
+        r += 1u64
+    }
+    matches
+}
+
+/// Computes a byte mask of literal match highlights for an ASCII title and query.
+/// Matches word starts first, mirroring `CommandBarSearch.highlightOffsets`.
+/// Writes `1` into `out_mask[i]` for each highlighted byte index. Returns the count
+/// of highlighted positions.
+@export("vcore_cb_highlight_ascii")
+pub fn cb_highlight_ascii(
+    title: [u8],
+    query: [u8],
+    mut out_mask: [u8],
+) -> u64 {
+    let tlen = title.len()
+    let cap = if out_mask.len() < tlen { out_mask.len() } else { tlen }
+    let i = 0u64
+    while i < cap {
+        out_mask[i] = 0u8
+        i += 1u64
+    }
+    if tlen == 0u64 || query.len() == 0u64 { return 0u64 }
+
+    let folded: Vec<u8> = []
+    i = 0u64
+    while i < tlen {
+        let b = title[i]
+        folded.push(if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b })
+        i += 1u64
+    }
+
+    let q_folded: Vec<u8> = []
+    i = 0u64
+    while i < query.len() {
+        let b = query[i]
+        q_folded.push(if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b })
+        i += 1u64
+    }
+
+    let marked = 0u64
+    let qi = 0u64
+    while qi < q_folded.len() {
+        while qi < q_folded.len() && q_folded[qi] == 32u8 { qi += 1u64 }
+        if qi >= q_folded.len() { break }
+        let ts = qi
+        while qi < q_folded.len() && q_folded[qi] != 32u8 { qi += 1u64 }
+        let tok_len = qi - ts
+        if tok_len == 0u64 || tok_len > tlen { continue }
+
+        let found = false
+        let found_at = 0u64
+        let limit = tlen - tok_len
+        // Pass 1: word starts first.
+        let s = 0u64
+        while s <= limit {
+            if s == 0u64 || folded[s - 1u64] == 32u8 {
+                let k = 0u64
+                while k < tok_len && folded[s + k] == q_folded[ts + k] { k += 1u64 }
+                if k == tok_len {
+                    found = true
+                    found_at = s
+                    break
+                }
+            }
+            s += 1u64
+        }
+        // Pass 2: anywhere inside title.
+        if !found {
+            s = 0u64
+            while s <= limit {
+                let k = 0u64
+                while k < tok_len && folded[s + k] == q_folded[ts + k] { k += 1u64 }
+                if k == tok_len {
+                    found = true
+                    found_at = s
+                    break
+                }
+                s += 1u64
+            }
+        }
+        if found {
+            let k = 0u64
+            while k < tok_len {
+                let pos = found_at + k
+                if pos < cap && out_mask[pos] == 0u8 {
+                    out_mask[pos] = 1u8
+                    marked += 1u64
+                }
+                k += 1u64
+            }
+        }
+    }
+    marked
+}
+
+test "command_bar fuzzy scoring and batch ranking" {
+    assert cb_score_ascii(b"settings", b"", b"settings") == 1340i64
+    assert cb_score_ascii(b"system settings", b"", b"set") == 780i64
+    assert cb_score_ascii(b"safari", b"browser web", b"saf") == 980i64
+    assert cb_score_ascii(b"settings", b"", b"settigns") == 16i64 // transposition
+    assert cb_score_ascii(b"settings", b"", b"setings") == 24i64 // subsequence
+    assert cb_score_ascii(b"settings", b"", b"settxngs") == 16i64 // one edit (substitution)
+    assert cb_score_ascii(b"settings", b"", b"stng") == 24i64 // subsequence
+    assert cb_score_ascii(b"12345", b"", b"12435") == -1i64 // digits never fuzzy
+    assert cb_score_ascii(b"alpha", b"beta gamma", b"alpha beta") == 280i64
+    let mask = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    let cnt = cb_highlight_ascii(b"Reset Settings", b"set", mut mask)
+    assert cnt == 3u64
+    assert mask[6] == 1u8 && mask[7] == 1u8 && mask[8] == 1u8
+    assert mask[2] == 0u8
+}

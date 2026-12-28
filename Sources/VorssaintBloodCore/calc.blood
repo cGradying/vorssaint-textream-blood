@@ -1,0 +1,181 @@
+// Pure-logic Command Bar Calculator kernels mirroring `CommandBarCalculator.swift`.
+
+fn is_ascii_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+fn is_ascii_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+fn pow10_pos(exp: i64) -> f64 {
+    let res = 1.0f64
+    let i = 0i64
+    while i < exp {
+        res = res * 10.0f64
+        i += 1i64
+    }
+    res
+}
+
+fn is_finite_f64(v: f64) -> bool {
+    v == v && (v - v) == 0.0f64
+}
+
+fn check_date_or_time_sep(input: [u8], sep: u8) -> bool {
+    let n = input.len()
+    let parts = 0u64
+    let i = 0u64
+    while i <= n {
+        let start = i
+        while i < n && input[i] != sep { i += 1u64 }
+        let ps = start
+        let pe = i
+        if sep == 58u8 {
+            while ps < pe && is_ascii_ws(input[ps]) { ps += 1u64 }
+            while pe > ps && is_ascii_ws(input[pe - 1u64]) { pe -= 1u64 }
+        }
+        let plen = pe - ps
+        if plen == 0u64 || plen > 4u64 { return false }
+        let k = ps
+        while k < pe {
+            if !is_ascii_digit(input[k]) { return false }
+            k += 1u64
+        }
+        parts += 1u64
+        if parts > 3u64 { return false }
+        if i == n { break }
+        i += 1u64
+    }
+    if parts < 2u64 || parts > 3u64 { return false }
+    if sep == 58u8 { return true }
+    parts == 3u64
+}
+
+/// Returns 1 when ASCII `input` looks like a date (`2026-07-27`, `27/07/2026`)
+/// or time (`10:30`, `10:30:05`), matching `CommandBarCalculator.looksLikeDateOrTime`.
+@export("vcore_calc_looks_like_date_or_time")
+pub fn calc_looks_like_date_or_time(input: [u8]) -> u8 {
+    if check_date_or_time_sep(input, 45u8) { return 1u8 }
+    if check_date_or_time_sep(input, 47u8) { return 1u8 }
+    if check_date_or_time_sep(input, 58u8) { return 1u8 }
+    0u8
+}
+
+/// Strips a trailing `=` and surrounding ASCII whitespace before it.
+/// Writes `[0, trimmed_len)` into `out_len[0]` and returns 1 on success, 0 on rejection.
+@export("vcore_calc_expr_without_equals")
+pub fn calc_expr_without_equals(input: [u8], mut out_len: [u64]) -> u8 {
+    if out_len.len() < 1u64 || input.len() == 0u64 { return 0u8 }
+    let n = input.len()
+    let eq_idx = n
+    let i = 0u64
+    while i < n {
+        if input[i] == 61u8 {
+            eq_idx = i
+            break
+        }
+        i += 1u64
+    }
+    if eq_idx == n {
+        out_len[0] = n
+        return 1u8
+    }
+    if eq_idx + 1u64 != n { return 0u8 }
+    let end = eq_idx
+    while end > 0u64 && is_ascii_ws(input[end - 1u64]) { end -= 1u64 }
+    if end == 0u64 { return 0u8 }
+    out_len[0] = end
+    1u8
+}
+
+/// Mirrors `CommandBarCalculator.fractionDigits(for:)`.
+@export("vcore_calc_fraction_digits")
+pub fn calc_fraction_digits(value: f64) -> i64 {
+    let mag = if value < 0.0f64 { -value } else { value }
+    if mag == 0.0f64 { return 0i64 }
+    if mag < 1.0f64 { return 4i64 }
+    if mag < 100.0f64 { return 2i64 }
+    1i64
+}
+
+/// Computes `floor(value)` and rounded remaining inches with carry into `whole_feet`.
+/// Writes `[whole_feet, shown_inches]` into `out_pair`. Returns 1 on finite `value >= 1`.
+@export("vcore_calc_feet_and_inches")
+pub fn calc_feet_and_inches(value: f64, mut out_pair: [f64]) -> u8 {
+    if out_pair.len() < 2u64 || !is_finite_f64(value) { return 0u8 }
+    let whole_feet = value.floor()
+    let raw_inches = (value - whole_feet) * 12.0f64
+    let digits = calc_fraction_digits(raw_inches)
+    let scale = pow10_pos(digits)
+    let shown_inches = (raw_inches * scale).round() / scale
+    if shown_inches >= 12.0f64 {
+        whole_feet = whole_feet + 1.0f64
+        shown_inches = 0.0f64
+    }
+    out_pair[0] = whole_feet
+    out_pair[1] = shown_inches
+    1u8
+}
+
+/// Computes `significantRounded` (10..15 significant digits) without libm `log10`/`pow`.
+@export("vcore_calc_significant_rounded")
+pub fn calc_significant_rounded(value: f64) -> f64 {
+    if value == 0.0f64 || !is_finite_f64(value) { return value }
+    let abs_v = if value < 0.0f64 { -value } else { value }
+    // Compute exact floor(log10(abs_v)) via bounded scaling.
+    let mag = 0i64
+    let scaled_m = abs_v
+    while scaled_m >= 1e16f64 {
+        scaled_m = scaled_m / 1e16f64
+        mag += 16i64
+    }
+    while scaled_m >= 10.0f64 {
+        scaled_m = scaled_m / 10.0f64
+        mag += 1i64
+    }
+    while scaled_m < 1e-16f64 {
+        scaled_m = scaled_m * 1e16f64
+        mag -= 16i64
+    }
+    while scaled_m < 1.0f64 {
+        scaled_m = scaled_m * 10.0f64
+        mag -= 1i64
+    }
+
+    let digits = mag + 3i64
+    if digits < 10i64 { digits = 10i64 }
+    if digits > 15i64 { digits = 15i64 }
+    let exponent = digits - mag - 1i64
+    if exponent < 0i64 {
+        let neg_exp = -exponent
+        if neg_exp > 308i64 { return value }
+        let divisor = pow10_pos(neg_exp)
+        let rounded = (value / divisor).round() * divisor
+        return if is_finite_f64(rounded) { rounded } else { value }
+    }
+    if exponent > 308i64 { return value }
+    let factor = pow10_pos(exponent)
+    if !is_finite_f64(factor) || factor == 0.0f64 { return value }
+    let scaled = (value * factor).round()
+    if !is_finite_f64(scaled) { return value }
+    scaled / factor
+}
+
+test "calc date/time, equals, feet/inches, rounding" {
+    assert calc_looks_like_date_or_time(b"2026-07-27") == 1u8
+    assert calc_looks_like_date_or_time(b"10:30") == 1u8
+    assert calc_looks_like_date_or_time(b"10-3") == 0u8
+    assert calc_looks_like_date_or_time(b"27/07/2026") == 1u8
+    let out_l = [0u64]
+    assert calc_expr_without_equals(b"2 + 2 =", mut out_l) == 1u8 && out_l[0] == 5u64
+    assert calc_expr_without_equals(b"a = b", mut out_l) == 0u8
+    assert calc_expr_without_equals(b"  =", mut out_l) == 0u8
+    let pair = [0.0f64, 0.0f64]
+    assert calc_feet_and_inches(5.5f64, mut pair) == 1u8
+    assert pair[0] == 5.0f64 && pair[1] == 6.0f64
+    assert calc_feet_and_inches(5.99999f64, mut pair) == 1u8
+    assert pair[0] == 6.0f64 && pair[1] == 0.0f64
+    let r = calc_significant_rounded(0.1f64 + 0.2f64)
+    assert r == 0.3f64
+}

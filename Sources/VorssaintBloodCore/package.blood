@@ -1,0 +1,4 @@
+Package {
+    name: "vorssaint_core"
+    ffi: Ffi { symbols: ["vcore_*"] }
+}

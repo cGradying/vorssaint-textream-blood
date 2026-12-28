@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Blood v0.0.25 Watch fingerprint diffing & locale-aware numeric parser.
+
+namespace vorssaint_core
+
+/// Quantizes raw grayscale bytes (`px / 16`) in place into `out`.
+@export("vcore_watch_quantize_fingerprint")
+pub fn watch_quantize_fingerprint(pixels: [u8], mut out: [u8]) -> u64 {
+    let n = if pixels.len() < out.len() { pixels.len() } else { out.len() }
+    let i = 0u64
+    while i < n {
+        out[i] = pixels[i] / 16u8
+        i += 1u64
+    }
+    n
+}
+
+/// Returns 1 if fingerprints match (`moved == 0 && nudged <= 3`), else 0.
+@export("vcore_watch_same_fingerprint")
+pub fn watch_same_fingerprint(lhs: [u8], rhs: [u8]) -> u8 {
+    if lhs.len() != rhs.len() || lhs.len() == 0u64 { return 0u8 }
+    let nudged = 0u64
+    let i = 0u64
+    let n = lhs.len()
+    while i < n {
+        let a = lhs[i].to_i64()
+        let b = rhs[i].to_i64()
+        if a != b {
+            let diff = if a >= b { a - b } else { b - a }
+            if diff > 1i64 { return 0u8 }
+            nudged += 1u64
+            if nudged > 3u64 { return 0u8 }
+        }
+        i += 1u64
+    }
+    1u8
+}
+
+priv fn groups_thousands_ascii(bytes: [u8], mark: u8, dec_sep: u8) -> bool {
+    let count = 0u64
+    let first_sep = bytes.len()
+    let i = 0u64
+    let n = bytes.len()
+    while i < n {
+        if bytes[i] == mark {
+            if count == 0u64 { first_sep = i }
+            count += 1u64
+        }
+        i += 1u64
+    }
+    if count > 1u64 { return true }
+    if count != 1u64 { return false }
+    let after = n - first_sep - 1u64
+    if after != 3u64 { return false }
+    if first_sep == 1u64 && bytes[0u64] == 48u8 { return false } // "0,125" or "0.125"
+    dec_sep != mark
+}
+
+/// Exact port of `NotchWatchSupport.parse(_:decimalSeparator:)`.
+/// Writes result to `out_val[0]` and returns `1` on valid finite number, `0` otherwise.
+@export("vcore_watch_parse_number")
+pub fn watch_parse_number(raw: [u8], decimal_sep_byte: u8, mut out_val: [f64]) -> u8 {
+    // Strip ASCII whitespace + NBSP (C2 A0) + NNBSP (E2 80 AF), handle '-' / '+' / '−' (E2 88 92)
+    let compact: Vec<u8> = []
+    let i = 0u64
+    let n = raw.len()
+    while i < n {
+        let b = raw[i]
+        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 {
+            i += 1u64
+        } else if b == 0xC2u8 && i + 1u64 < n && raw[i + 1u64] == 0xA0u8 {
+            i += 2u64
+        } else if b == 0xE2u8 && i + 2u64 < n && raw[i + 1u64] == 0x80u8 && raw[i + 2u64] == 0xAFu8 {
+            i += 3u64
+        } else {
+            compact.push(b)
+            i += 1u64
+        }
+    }
+    if compact.is_empty() { return 0u8 }
+
+    let neg = false
+    if compact[0u64] == 45u8 {
+        neg = true
+    } else if compact.len() >= 3u64 && compact[0u64] == 0xE2u8 && compact[1u64] == 0x88u8 && compact[2u64] == 0x92u8 {
+        neg = true
+    }
+
+    // Trim leading & trailing '+', '-', '−'
+    let s = 0u64
+    let e = compact.len()
+    while s < e {
+        if compact[s] == 43u8 || compact[s] == 45u8 {
+            s += 1u64
+        } else if s + 3u64 <= e && compact[s] == 0xE2u8 && compact[s + 1u64] == 0x88u8 && compact[s + 2u64] == 0x92u8 {
+            s += 3u64
+        } else {
+            break
+        }
+    }
+    while e > s {
+        if compact[e - 1u64] == 43u8 || compact[e - 1u64] == 45u8 {
+            e -= 1u64
+        } else if e >= s + 3u64 && compact[e - 3u64] == 0xE2u8 && compact[e - 2u64] == 0x88u8 && compact[e - 1u64] == 0x92u8 {
+            e -= 3u64
+        } else {
+            break
+        }
+    }
+    if s >= e { return 0u8 }
+
+    let trimmed = compact[s..e]
+    let last_dot = 0u64
+    let has_dot = false
+    let last_comma = 0u64
+    let has_comma = false
+    let idx = 0u64
+    while idx < trimmed.len() {
+        let c = trimmed[idx]
+        if c == 46u8 { last_dot = idx; has_dot = true }
+        else if c == 44u8 { last_comma = idx; has_comma = true }
+        else if c < 48u8 || c > 57u8 { return 0u8 }
+        idx += 1u64
+    }
+
+    let drop_dot = false
+    let drop_comma = false
+    let comma_is_dot = false
+
+    if has_dot && has_comma {
+        if last_dot > last_comma {
+            drop_comma = true
+        } else {
+            drop_dot = true
+            comma_is_dot = true
+        }
+    } else if has_comma {
+        if groups_thousands_ascii(trimmed, 44u8, decimal_sep_byte) {
+            drop_comma = true
+        } else {
+            comma_is_dot = true
+        }
+    } else if has_dot {
+        if groups_thousands_ascii(trimmed, 46u8, decimal_sep_byte) {
+            drop_dot = true
+        }
+    }
+
+    let int_part = 0.0f64
+    let frac_part = 0.0f64
+    let frac_scale = 1.0f64
+    let in_frac = false
+    let seen_digit = false
+    idx = 0u64
+    while idx < trimmed.len() {
+        let c = trimmed[idx]
+        if c == 46u8 {
+            if drop_dot { idx += 1u64; continue }
+            if in_frac { return 0u8 }
+            in_frac = true
+        } else if c == 44u8 {
+            if drop_comma { idx += 1u64; continue }
+            if comma_is_dot {
+                if in_frac { return 0u8 }
+                in_frac = true
+            } else {
+                return 0u8
+            }
+        } else {
+            seen_digit = true
+            let d = (c - 48u8).to_f64()
+            if in_frac {
+                frac_scale *= 10.0f64
+                frac_part = frac_part * 10.0f64 + d
+            } else {
+                int_part = int_part * 10.0f64 + d
+            }
+        }
+        idx += 1u64
+    }
+    if !seen_digit { return 0u8 }
+    let val = int_part + frac_part / frac_scale
+    if !(val == val) || val == 1.0f64 / 0.0f64 { return 0u8 }
+    if out_val.len() >= 1u64 {
+        out_val[0u64] = if neg { -val } else { val }
+    }
+    1u8
+}
+
+test "watch fingerprint diff and locale numbers" {
+    let a: [u8; 4] = [1u8, 2u8, 3u8, 4u8]
+    let b: [u8; 4] = [2u8, 2u8, 3u8, 5u8]
+    let c: [u8; 4] = [4u8, 2u8, 3u8, 4u8]
+    assert watch_same_fingerprint(a, b) == 1u8
+    assert watch_same_fingerprint(a, c) == 0u8
+
+    let out: [f64; 1] = [0.0; 1]
+    assert watch_parse_number(b"1,234.56", 46u8, mut out) == 1u8
+    assert out[0u64] == 1234.56
+    assert watch_parse_number(b"1.234,56", 44u8, mut out) == 1u8
+    assert out[0u64] == 1234.56
+    assert watch_parse_number(b"\xe2\x88\x921 250", 46u8, mut out) == 1u8
+    assert out[0u64] == -1250.0
+}

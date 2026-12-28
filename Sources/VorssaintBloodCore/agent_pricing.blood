@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Blood v0.0.25 AI Agent token cost and cache-savings calculator.
+
+namespace vorssaint_core
+
+/// Exact port of the token cost formula in `AgentPricing.cost(...)`.
+/// Writes `[cost, savings]` into `out_pair[0..2]`.
+@export("vcore_agent_compute_cost")
+pub fn agent_compute_cost(
+    input_tokens: i64,
+    output_tokens: i64,
+    cache_read_tokens: i64,
+    cache_write_tokens: i64,
+    long_cache_write_raw: i64,
+    price_input: f64,
+    price_output: f64,
+    price_cache_read: f64,
+    price_cache_write: f64,
+    price_cache_write_long: f64,
+    input_rate: f64,
+    output_rate: f64,
+    web_searches: i64,
+    web_search_price: f64,
+    mut out_pair: [f64],
+) {
+    let long_cw = long_cache_write_raw
+    if long_cw < 0i64 { long_cw = 0i64 }
+    if long_cw > cache_write_tokens { long_cw = cache_write_tokens }
+    let short_cw = cache_write_tokens - long_cw
+    let searches = if web_searches > 0i64 { web_searches } else { 0i64 }
+
+    let cost = (
+        input_tokens.to_f64() * price_input * input_rate
+            + short_cw.to_f64() * price_cache_write * input_rate
+            + long_cw.to_f64() * price_cache_write_long * input_rate
+            + cache_read_tokens.to_f64() * price_cache_read * input_rate
+            + output_tokens.to_f64() * price_output * output_rate
+    ) / 1000000.0f64 + searches.to_f64() * web_search_price
+
+    let diff = price_input - price_cache_read
+    if diff < 0.0f64 { diff = 0.0f64 }
+    let savings = cache_read_tokens.to_f64() * diff * input_rate / 1000000.0f64
+
+    if out_pair.len() >= 2u64 {
+        out_pair[0u64] = cost
+        out_pair[1u64] = savings
+    }
+}
+
+test "agent pricing cost and cache savings" {
+    let out: [f64; 2] = [0.0f64; 2]
+    agent_compute_cost(100000i64, 50000i64, 200000i64, 10000i64, 2000i64,
+                       3.0f64, 15.0f64, 0.3f64, 3.75f64, 6.0f64,
+                       1.0f64, 1.0f64, 2i64, 0.01f64, mut out)
+    // input=0.30, short_cw=0.03, long_cw=0.012, cache_read=0.06, output=0.75, ws=0.02 => 1.172
+    let err = if out[0u64] >= 1.172f64 { out[0u64] - 1.172f64 } else { 1.172f64 - out[0u64] }
+    assert err < 1e-9f64
+    let serr = if out[1u64] >= 0.54f64 { out[1u64] - 0.54f64 } else { 0.54f64 - out[1u64] }
+    assert serr < 1e-9f64
+}

@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Blood v0.0.25 zero-allocation URL query parameter cleaner & percent decoder.
+
+namespace vorssaint_core
+
+priv fn hex_val(b: u8) -> i32 {
+    if b >= 48u8 && b <= 57u8 { (b - 48u8).to_i32() }
+    else if b >= 65u8 && b <= 70u8 { (b - 55u8).to_i32() }
+    else if b >= 97u8 && b <= 102u8 { (b - 87u8).to_i32() }
+    else { -1i32 }
+}
+
+priv fn ascii_lower_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+priv fn decode_lower_param_name(raw_pair: [u8], mut out: Vec<u8>) {
+    out.clear()
+    let n = raw_pair.len()
+    let name_len = n
+    let i = 0u64
+    while i < n {
+        if raw_pair[i] == 61u8 { name_len = i; break } // '='
+        i += 1u64
+    }
+    let has_pct = false
+    i = 0u64
+    while i < name_len {
+        if raw_pair[i] == 37u8 { has_pct = true; break } // '%'
+        i += 1u64
+    }
+    if !has_pct {
+        i = 0u64
+        while i < name_len {
+            out.push(ascii_lower_byte(raw_pair[i]))
+            i += 1u64
+        }
+        return
+    }
+    let decoded: Vec<u8> = []
+    let valid = true
+    i = 0u64
+    while i < name_len {
+        let b = raw_pair[i]
+        if b == 37u8 {
+            if i + 2u64 >= name_len { valid = false; break }
+            let hi = hex_val(raw_pair[i + 1u64])
+            let lo = hex_val(raw_pair[i + 2u64])
+            if hi < 0i32 || lo < 0i32 { valid = false; break }
+            decoded.push(((hi << 4i32) | lo).to_u8())
+            i += 3u64
+        } else {
+            decoded.push(b)
+            i += 1u64
+        }
+    }
+    if valid {
+        i = 0u64
+        while i < decoded.len() {
+            out.push(ascii_lower_byte(decoded[i]))
+            i += 1u64
+        }
+    } else {
+        i = 0u64
+        while i < name_len {
+            out.push(ascii_lower_byte(raw_pair[i]))
+            i += 1u64
+        }
+    }
+}
+
+priv fn rule_matches(
+    name_lower: [u8],
+    rules_buf: [u8],
+    rule_starts: [u64],
+    rule_lens: [u64],
+    match_utm_prefix: bool,
+) -> bool {
+    if match_utm_prefix && name_lower.len() >= 4u64
+        && name_lower[0u64] == 117u8 && name_lower[1u64] == 116u8
+        && name_lower[2u64] == 109u8 && name_lower[3u64] == 95u8 {
+        return true
+    }
+    let rc = rule_starts.len()
+    if rule_lens.len() < rc { rc = rule_lens.len() }
+    let i = 0u64
+    while i < rc {
+        let s = rule_starts[i]
+        let l = rule_lens[i]
+        if l == name_lower.len() && s <= rules_buf.len() && l <= rules_buf.len() - s {
+            if slice_eq(name_lower, rules_buf[s..s + l]) {
+                return true
+            }
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Cleans a raw URL query string (without leading '?').
+/// Writes surviving `&`-joined query bytes to `out_query`, deduplicated removed names
+/// (separated by `\n`) to `out_removed`, and `[query_bytes_needed, removed_bytes_needed, removed_count]`
+/// to `out_meta`.
+/// Returns `1` if at least one parameter was removed, `0` if unchanged.
+@export("vcore_url_clean_query")
+pub fn url_clean_query(
+    query: [u8],
+    rules_buf: [u8],
+    rule_starts: [u64],
+    rule_lens: [u64],
+    match_utm_prefix: u8,
+    mut out_query: [u8],
+    mut out_removed: [u8],
+    mut out_meta: [u64],
+) -> u8 {
+    let utm = match_utm_prefix != 0u8
+    let kept_cursor = 0u64
+    let kept_count = 0u64
+    let rem_cursor = 0u64
+    let rem_count = 0u64
+    let rem_buf: Vec<u8> = []
+    let rem_starts: Vec<u64> = []
+    let rem_lens: Vec<u64> = []
+    let name_buf: Vec<u8> = []
+
+    let n = query.len()
+    let start = 0u64
+    let i = 0u64
+    while i <= n {
+        if i == n || query[i] == 38u8 { // '&'
+            let pair = query[start..i]
+            decode_lower_param_name(pair, mut name_buf)
+            if rule_matches(name_buf, rules_buf, rule_starts, rule_lens, utm) {
+                // Record deduplicated removed name
+                let seen = false
+                let k = 0u64
+                while k < rem_starts.len() {
+                    let rs = rem_starts[k]
+                    let rl = rem_lens[k]
+                    if rl == name_buf.len() && slice_eq(name_buf, rem_buf[rs..rs + rl]) {
+                        seen = true
+                        break
+                    }
+                    k += 1u64
+                }
+                if !seen {
+                    let ns = rem_buf.len()
+                    let c = 0u64
+                    while c < name_buf.len() { rem_buf.push(name_buf[c]); c += 1u64 }
+                    rem_starts.push(ns)
+                    rem_lens.push(name_buf.len())
+                    if rem_count > 0u64 {
+                        if rem_cursor < out_removed.len() { out_removed[rem_cursor] = 10u8 }
+                        rem_cursor += 1u64
+                    }
+                    c = 0u64
+                    while c < name_buf.len() {
+                        if rem_cursor < out_removed.len() { out_removed[rem_cursor] = name_buf[c] }
+                        rem_cursor += 1u64
+                        c += 1u64
+                    }
+                    rem_count += 1u64
+                }
+            } else {
+                if kept_count > 0u64 {
+                    if kept_cursor < out_query.len() { out_query[kept_cursor] = 38u8 }
+                    kept_cursor += 1u64
+                }
+                let c = 0u64
+                while c < pair.len() {
+                    if kept_cursor < out_query.len() { out_query[kept_cursor] = pair[c] }
+                    kept_cursor += 1u64
+                    c += 1u64
+                }
+                kept_count += 1u64
+            }
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+
+    if out_meta.len() >= 3u64 {
+        out_meta[0u64] = kept_cursor
+        out_meta[1u64] = rem_cursor
+        out_meta[2u64] = rem_count
+    }
+    if rem_count > 0u64 { 1u8 } else { 0u8 }
+}
+
+test "url_clean strips utm, percent-encoded, and deduplicates" {
+    let q = b"a=1&%75tm_source=x&fbclid=abc&utm_source=y&b=2"
+    let rules = b"fbclid"
+    let rs: [u64; 1] = [0u64]
+    let rl: [u64; 1] = [6u64]
+    let out_q: [u8; 64] = [0u8; 64]
+    let out_r: [u8; 64] = [0u8; 64]
+    let meta: [u64; 3] = [0u64; 3]
+    let changed = url_clean_query(q, rules, rs, rl, 1u8, mut out_q, mut out_r, mut meta)
+    assert changed == 1u8
+    assert meta[0u64] == 7u64 // "a=1&b=2"
+    assert meta[2u64] == 2u64 // utm_source, fbclid
+    assert out_q[0..7] == b"a=1&b=2"
+}

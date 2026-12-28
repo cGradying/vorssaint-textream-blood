@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Blood v0.0.25 Fan Control curve interpolation & RPM math (exact port of FanControlSupport.swift).
+
+namespace vorssaint_core
+
+/// Linear curve interpolation matching `FanControlSupport.interpolatedCoolingLevel(points:temperature:)`.
+/// `temps` and `levels` are parallel sorted curve points.
+@export("vcore_fan_interpolate")
+pub fn fan_interpolate(temps: [i64], levels: [i64], temperature: f64, step: i64, min_lvl: i64, max_lvl: i64) -> i64 {
+    let n = if temps.len() < levels.len() { temps.len() } else { levels.len() }
+    if n == 0u64 { return min_lvl }
+    if temperature <= temps[0u64].to_f64() { return levels[0u64] }
+    if temperature >= temps[n - 1u64].to_f64() { return levels[n - 1u64] }
+    let i = 1u64
+    while i < n {
+        if temperature <= temps[i].to_f64() {
+            let lt = temps[i - 1u64].to_f64()
+            let ut = temps[i].to_f64()
+            let ll = levels[i - 1u64].to_f64()
+            let ul = levels[i].to_f64()
+            let progress = (temperature - lt) / (ut - lt)
+            let raw = ll + (ul - ll) * progress
+            let s = if step > 0i64 { step } else { 1i64 }
+            let stepped = ((raw / s.to_f64()) - 1e-9f64).ceil().to_i64() * s
+            if stepped < min_lvl { return min_lvl }
+            if stepped > max_lvl { return max_lvl }
+            return stepped
+        }
+        i += 1u64
+    }
+    levels[n - 1u64]
+}
+
+/// Validates target RPM matches expected within `max(2, expected * 0.001)`.
+@export("vcore_fan_target_rpm_matches")
+pub fn fan_target_rpm_matches(target: f64, expected: f64) -> u8 {
+    if !(target == target) || !(expected == expected) { return 0u8 }
+    let inf = 1.0f64 / 0.0f64
+    if target == inf || target == -inf || expected == inf || expected == -inf { return 0u8 }
+    let diff = if target >= expected { target - expected } else { expected - target }
+    let tol = expected * 0.001f64
+    if tol < 2.0f64 { tol = 2.0f64 }
+    if diff <= tol { 1u8 } else { 0u8 }
+}
+
+test "fan curve interpolation" {
+    let t: [i64; 3] = [40i64, 60i64, 80i64]
+    let l: [i64; 3] = [20i64, 50i64, 100i64]
+    assert fan_interpolate(t, l, 30.0f64, 5i64, 0i64, 100i64) == 20i64
+    assert fan_interpolate(t, l, 50.0f64, 5i64, 0i64, 100i64) == 35i64
+    assert fan_interpolate(t, l, 95.0f64, 5i64, 0i64, 100i64) == 100i64
+    assert fan_target_rpm_matches(2001.0f64, 2000.0f64) == 1u8
+    assert fan_target_rpm_matches(2010.0f64, 2000.0f64) == 0u8
+}

@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Blood v0.0.25 Spotlight query escaper and ignore-pattern matcher.
+
+namespace vorssaint_core
+
+/// Escapes `\`, `"`, `*`, and `?` for Spotlight `kMDItemFSName` expressions.
+/// Writes escaped bytes into `out` and returns the total required byte length.
+@export("vcore_fs_escape_md")
+pub fn fs_escape_md(word: [u8], mut out: [u8]) -> u64 {
+    let cursor = 0u64
+    let i = 0u64
+    let n = word.len()
+    while i < n {
+        let b = word[i]
+        if b == 92u8 || b == 34u8 || b == 42u8 || b == 63u8 { // \ " * ?
+            if cursor < out.len() { out[cursor] = 92u8 }
+            cursor += 1u64
+        }
+        if cursor < out.len() { out[cursor] = b }
+        cursor += 1u64
+        i += 1u64
+    }
+    cursor
+}
+
+priv fn slice_ends_with_ci(hay: [u8], suf: [u8]) -> bool {
+    let hl = hay.len()
+    let sl = suf.len()
+    if sl > hl { return false }
+    let i = 0u64
+    while i < sl {
+        let a = hay[hl - sl + i]
+        let b = suf[i]
+        if a >= 65u8 && a <= 90u8 { a += 32u8 }
+        if b >= 65u8 && b <= 90u8 { b += 32u8 }
+        if a != b { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn slice_eq_ci(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    let i = 0u64
+    while i < a.len() {
+        let ca = a[i]
+        let cb = b[i]
+        if ca >= 65u8 && ca <= 90u8 { ca += 32u8 }
+        if cb >= 65u8 && cb <= 90u8 { cb += 32u8 }
+        if ca != cb { return false }
+        i += 1u64
+    }
+    true
+}
+
+/// Exact ASCII port of `CommandBarFileSearchSupport.isIgnored(path:patterns:)`.
+/// Returns 1 if ignored, 0 otherwise.
+@export("vcore_fs_is_ignored")
+pub fn fs_is_ignored(
+    path: [u8],
+    patterns_buf: [u8],
+    pattern_starts: [u64],
+    pattern_lens: [u64],
+) -> u8 {
+    let pc = pattern_starts.len()
+    if pattern_lens.len() < pc { pc = pattern_lens.len() }
+    if pc == 0u64 { return 0u8 }
+
+    // Split path into non-empty components on '/'
+    let c_starts: Vec<u64> = []
+    let c_ends: Vec<u64> = []
+    let i = 0u64
+    let n = path.len()
+    while i < n {
+        while i < n && path[i] == 47u8 { i += 1u64 }
+        if i >= n { break }
+        let s = i
+        while i < n && path[i] != 47u8 { i += 1u64 }
+        c_starts.push(s)
+        c_ends.push(i)
+    }
+    if c_starts.is_empty() { return 0u8 }
+    let last_idx = c_starts.len() - 1u64
+    let last_name = path[c_starts[last_idx]..c_ends[last_idx]]
+
+    let p = 0u64
+    while p < pc {
+        let ps = pattern_starts[p]
+        let pl = pattern_lens[p]
+        if ps <= patterns_buf.len() && pl <= patterns_buf.len() - ps {
+            // Trim ASCII spaces
+            let ts = ps
+            let te = ps + pl
+            while ts < te && (patterns_buf[ts] == 32u8 || patterns_buf[ts] == 9u8) { ts += 1u64 }
+            while te > ts && (patterns_buf[te - 1u64] == 32u8 || patterns_buf[te - 1u64] == 9u8) { te -= 1u64 }
+            if te > ts {
+                let wanted = patterns_buf[ts..te]
+                let wl = wanted.len()
+                // Exact component match
+                let ci = 0u64
+                while ci < c_starts.len() {
+                    if slice_eq_ci(path[c_starts[ci]..c_ends[ci]], wanted) {
+                        return 1u8
+                    }
+                    ci += 1u64
+                }
+                // "*.ext" match on basename
+                if wl >= 2u64 && wanted[0u64] == 42u8 && wanted[1u64] == 46u8 {
+                    if slice_ends_with_ci(last_name, wanted[1u64..wl]) {
+                        return 1u8
+                    }
+                }
+                // ".ext" match on basename (no '/', not equal to basename itself)
+                if wl >= 1u64 && wanted[0u64] == 46u8 {
+                    let has_slash = false
+                    let si = 0u64
+                    while si < wl {
+                        if wanted[si] == 47u8 { has_slash = true; break }
+                        si += 1u64
+                    }
+                    if !has_slash && !slice_eq_ci(last_name, wanted) && slice_ends_with_ci(last_name, wanted) {
+                        return 1u8
+                    }
+                }
+            }
+        }
+        p += 1u64
+    }
+    0u8
+}
+
+test "file_search escape and ignore patterns" {
+    let out: [u8; 32] = [0u8; 32]
+    let len = fs_escape_md(b"a*b?\"c\\d", mut out)
+    assert len == 12u64
+    assert out[0..12] == b"a\\*b\\?\\\"c\\\\d"
+
+    let pats = b"node_modules*.log.tmp"
+    let ps: [u64; 3] = [0u64, 12u64, 17u64]
+    let pl: [u64; 3] = [12u64, 5u64, 4u64]
+    assert fs_is_ignored(b"/Users/me/proj/node_modules/x.js", pats, ps, pl) == 1u8
+    assert fs_is_ignored(b"/Users/me/debug.LOG", pats, ps, pl) == 1u8
+    assert fs_is_ignored(b"/Users/me/rebuild-notes.md", pats, ps, pl) == 0u8
+}

@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Blood v0.0.25 LRC lyrics parser & binary-search active line lookup.
+
+namespace vorssaint_core
+
+@derive(Copy)
+priv struct LrcEntry {
+    orig_index: u64
+    time: f64
+    text_start: u64
+    text_len: u64
+}
+
+priv fn is_ascii_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+priv fn is_lrc_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 13u8 || b == 10u8
+}
+
+/// Trim ASCII whitespace and leading/trailing UTF-8 BOM (0xEF 0xBB 0xBF).
+priv fn trim_lrc_line(bytes: [u8], s0: u64, e0: u64) -> (u64, u64) {
+    let s = s0
+    let e = e0
+    while s < e {
+        if is_lrc_ws(bytes[s]) {
+            s += 1u64
+        } else if s + 3u64 <= e && bytes[s] == 0xEFu8 && bytes[s + 1u64] == 0xBBu8 && bytes[s + 2u64] == 0xBFu8 {
+            s += 3u64
+        } else {
+            break
+        }
+    }
+    while e > s {
+        if is_lrc_ws(bytes[e - 1u64]) {
+            e -= 1u64
+        } else if e >= s + 3u64 && bytes[e - 3u64] == 0xEFu8 && bytes[e - 2u64] == 0xBBu8 && bytes[e - 1u64] == 0xBFu8 {
+            e -= 3u64
+        } else {
+            break
+        }
+    }
+    (s, e)
+}
+
+priv fn trim_ascii_ws(bytes: [u8], s0: u64, e0: u64) -> (u64, u64) {
+    let s = s0
+    let e = e0
+    while s < e && (bytes[s] == 32u8 || bytes[s] == 9u8) { s += 1u64 }
+    while e > s && (bytes[e - 1u64] == 32u8 || bytes[e - 1u64] == 9u8) { e -= 1u64 }
+    (s, e)
+}
+
+priv fn starts_with_offset_tag(bytes: [u8], s: u64, e: u64) -> bool {
+    if e - s < 9u64 { return false }
+    if bytes[s] != 91u8 || bytes[e - 1u64] != 93u8 { return false }
+    // "[offset:" case-insensitive ASCII
+    let p = b"offset:"
+    let i = 0u64
+    while i < 7u64 {
+        let c = bytes[s + 1u64 + i]
+        let lc = if c >= 65u8 && c <= 90u8 { c + 32u8 } else { c }
+        if lc != p[i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn parse_signed_f64_ascii(bytes: [u8], s: u64, e: u64) -> Option<f64> {
+    if s >= e { return .None }
+    let i = s
+    let neg = false
+    if bytes[i] == 45u8 { neg = true; i += 1u64 }
+    else if bytes[i] == 43u8 { i += 1u64 }
+    if i >= e { return .None }
+
+    let int_part = 0.0f64
+    let seen_digit = false
+    while i < e && is_ascii_digit(bytes[i]) {
+        int_part = int_part * 10.0f64 + (bytes[i] - 48u8).to_f64()
+        seen_digit = true
+        i += 1u64
+    }
+    let frac_part = 0.0f64
+    let frac_scale = 1.0f64
+    if i < e && bytes[i] == 46u8 {
+        i += 1u64
+        while i < e && is_ascii_digit(bytes[i]) {
+            frac_scale *= 10.0f64
+            frac_part = frac_part * 10.0f64 + (bytes[i] - 48u8).to_f64()
+            seen_digit = true
+            i += 1u64
+        }
+    }
+    if !seen_digit || i != e { return .None }
+    let v = int_part + frac_part / frac_scale
+    .Some(if neg { -v } else { v })
+}
+
+/// Parses `mm:ss[.fff]` strictly matching NotchLyricsSupport.timestamp(_:).
+priv fn parse_lrc_timestamp(bytes: [u8], s: u64, e: u64) -> Option<f64> {
+    // Find single ':'
+    let colon = e
+    let i = s
+    while i < e {
+        if bytes[i] == 58u8 {
+            if colon != e { return .None } // more than one ':'
+            colon = i
+        }
+        i += 1u64
+    }
+    if colon == e || colon == s || colon + 1u64 >= e { return .None }
+
+    // Minutes: digits only, <= 10080
+    let mins = 0u64
+    i = s
+    while i < colon {
+        let b = bytes[i]
+        if !is_ascii_digit(b) { return .None }
+        if mins <= 10080u64 {
+            mins = mins * 10u64 + (b - 48u8).to_u64()
+        }
+        i += 1u64
+    }
+    if mins > 10080u64 { return .None }
+
+    // Seconds: digits and at most one '.', finite, 0 <= sec < 60
+    let sec_int = 0.0f64
+    let sec_frac = 0.0f64
+    let sec_scale = 1.0f64
+    let seen_dot = false
+    let seen_digit = false
+    i = colon + 1u64
+    while i < e {
+        let b = bytes[i]
+        if b == 46u8 {
+            if seen_dot { return .None }
+            seen_dot = true
+        } else if is_ascii_digit(b) {
+            seen_digit = true
+            if seen_dot {
+                sec_scale *= 10.0f64
+                sec_frac = sec_frac * 10.0f64 + (b - 48u8).to_f64()
+            } else {
+                sec_int = sec_int * 10.0f64 + (b - 48u8).to_f64()
+            }
+        } else {
+            return .None
+        }
+        i += 1u64
+    }
+    if !seen_digit { return .None }
+    let sec = sec_int + sec_frac / sec_scale
+    if sec < 0.0f64 || sec >= 60.0f64 { return .None }
+    .Some(mins.to_f64() * 60.0f64 + sec)
+}
+
+/// Binary search matching `NotchLyrics.activeIndex(at:offset:)`.
+/// Returns line index `>= 0`, or `-1` if before first line or invalid inputs.
+@export("vcore_lyrics_active_index")
+pub fn lyrics_active_index(times: [f64], position: f64, offset: f64) -> i64 {
+    if !(position == position) || !(offset == offset) { return -1i64 }
+    let target = position - offset
+    if !(target == target) { return -1i64 }
+    let lower = 0u64
+    let upper = times.len()
+    while lower < upper {
+        let middle = lower + (upper - lower) / 2u64
+        if times[middle] <= target {
+            lower = middle + 1u64
+        } else {
+            upper = middle
+        }
+    }
+    if lower == 0u64 { -1i64 } else { (lower - 1u64).to_i64() }
+}
+
+/// Full LRC parser matching `NotchLyricsSupport.parse(_:duration:)`.
+/// Writes merged lyric lines to `out_times`, `out_starts`, `out_lens`, and UTF-8 bytes into `out_text`.
+/// Returns the number of lines written, or 0 if invalid/empty/instrumental.
+/// Sets `out_meta[0]` = total required `out_text` bytes (if `out_meta.len() >= 1`).
+@export("vcore_lyrics_parse")
+pub fn lyrics_parse(
+    source: [u8],
+    duration: f64,
+    max_bytes: u64,
+    max_lines: u64,
+    mut out_times: [f64],
+    mut out_starts: [u64],
+    mut out_lens: [u64],
+    mut out_text: [u8],
+    mut out_meta: [u64],
+) -> u64 {
+    if out_meta.len() >= 1u64 { out_meta[0u64] = 0u64 }
+    if source.len() > max_bytes || !(duration == duration) || duration <= 0.0 || max_lines == 0u64 {
+        return 0u64
+    }
+
+    let entries: Vec<LrcEntry> = []
+    let expanded_bytes = 0u64
+    let file_offset = 0.0
+    let pos = 0u64
+    let n = source.len()
+
+    while pos < n {
+        let line_start = pos
+        while pos < n && source[pos] != 10u8 && source[pos] != 13u8 {
+            pos += 1u64
+        }
+        let line_end = pos
+        if pos < n {
+            if source[pos] == 13u8 && pos + 1u64 < n && source[pos + 1u64] == 10u8 {
+                pos += 2u64
+            } else {
+                pos += 1u64
+            }
+        }
+        if line_end == line_start { continue }
+
+        let (ls, le) = trim_lrc_line(source, line_start, line_end)
+        if ls >= le { continue }
+
+        if starts_with_offset_tag(source, ls, le) {
+            let (vs, ve) = trim_ascii_ws(source, ls + 8u64, le - 1u64)
+            if parse_signed_f64_ascii(source, vs, ve) is .Some(v) {
+                let absv = if v < 0.0 { -v } else { v }
+                if absv <= 60000.0 {
+                    file_offset = v / 1000.0
+                    continue
+                }
+            }
+        }
+
+        let times: Vec<f64> = []
+        let cur = ls
+        while cur < le && source[cur] == 91u8 {
+            let close = cur + 1u64
+            while close < le && source[close] != 93u8 { close += 1u64 }
+            if close >= le { break }
+            if parse_lrc_timestamp(source, cur + 1u64, close) is .Some(t) {
+                if times.len() >= max_lines { return 0u64 }
+                times.push(t)
+                cur = close + 1u64
+            } else {
+                break
+            }
+        }
+        if times.is_empty() { continue }
+
+        let (ws, we) = trim_ascii_ws(source, cur, le)
+        let wlen = we - ws
+        let bytes_per = wlen + (if wlen == 0u64 { 0u64 } else { 1u64 })
+        let ti = 0u64
+        while ti < times.len() {
+            if entries.len() >= max_lines || bytes_per > max_bytes - expanded_bytes {
+                return 0u64
+            }
+            expanded_bytes += bytes_per
+            let entry = LrcEntry {
+                orig_index: entries.len()
+                time: times[ti]
+                text_start: ws
+                text_len: wlen
+            }
+            entries.push(move entry)
+            ti += 1u64
+        }
+    }
+
+    // Filter adjusted times <= duration
+    let adjusted: Vec<LrcEntry> = []
+    let i = 0u64
+    while i < entries.len() {
+        let e = entries[i]
+        let t = e.time - file_offset
+        let clamped = if t < 0.0 { 0.0 } else { t }
+        if clamped <= duration {
+            let adj = LrcEntry {
+                orig_index: e.orig_index
+                time: clamped
+                text_start: e.text_start
+                text_len: e.text_len
+            }
+            adjusted.push(move adj)
+        }
+        i += 1u64
+    }
+    if adjusted.is_empty() { return 0u64 }
+
+    adjusted.sort_by { (a: LrcEntry, b: LrcEntry) -> Ordering =>
+        if a.time < b.time { Ordering.Less }
+        else if a.time > b.time { Ordering.Greater }
+        else if a.orig_index < b.orig_index { Ordering.Less }
+        else if a.orig_index > b.orig_index { Ordering.Greater }
+        else { Ordering.Equal }
+    }
+
+    let out_count = 0u64
+    let text_cursor = 0u64
+    let has_any_non_empty = false
+    let group_start_time = adjusted[0u64].time
+    let group_text_start = 0u64
+    let group_has_words = false
+
+    let j = 0u64
+    while j < adjusted.len() {
+        let item = adjusted[j]
+        if item.time != group_start_time {
+            if out_count < out_times.len() && out_count < out_starts.len() && out_count < out_lens.len() {
+                out_times[out_count] = group_start_time
+                out_starts[out_count] = group_text_start
+                out_lens[out_count] = text_cursor - group_text_start
+            }
+            out_count += 1u64
+            group_start_time = item.time
+            group_text_start = text_cursor
+            group_has_words = false
+        }
+        if item.text_len > 0u64 {
+            has_any_non_empty = true
+            if group_has_words {
+                if text_cursor < out_text.len() { out_text[text_cursor] = 10u8 }
+                text_cursor += 1u64
+            }
+            let c = 0u64
+            while c < item.text_len {
+                if text_cursor < out_text.len() {
+                    out_text[text_cursor] = source[item.text_start + c]
+                }
+                text_cursor += 1u64
+                c += 1u64
+            }
+            group_has_words = true
+        }
+        j += 1u64
+    }
+
+    // Flush final group
+    if out_count < out_times.len() && out_count < out_starts.len() && out_count < out_lens.len() {
+        out_times[out_count] = group_start_time
+        out_starts[out_count] = group_text_start
+        out_lens[out_count] = text_cursor - group_text_start
+    }
+    out_count += 1u64
+
+    if !has_any_non_empty { return 0u64 }
+    if out_meta.len() >= 1u64 { out_meta[0u64] = text_cursor }
+    out_count
+}
+
+test "lyrics parse repeated tags, offset, grouping, and lookup" {
+    let lrc = b"[offset:500]\n[00:05.00][00:10.00]Hello\n[00:10.00]World\n[00:15.00]\n"
+    let times: [f64; 8] = [0.0; 8]
+    let starts: [u64; 8] = [0u64; 8]
+    let lens: [u64; 8] = [0u64; 8]
+    let text: [u8; 64] = [0u8; 64]
+    let meta: [u64; 1] = [0u64; 1]
+    let count = lyrics_parse(lrc, 60.0, 131072u64, 2000u64, mut times, mut starts, mut lens, mut text, mut meta)
+    assert count == 3u64
+    assert times[0u64] == 4.5
+    assert times[1u64] == 9.5
+    assert lens[1u64] == 11u64 // "Hello\nWorld"
+    assert lyrics_active_index(times[0..count], 4.4, 0.0) == -1i64
+    assert lyrics_active_index(times[0..count], 4.5, 0.0) == 0i64
+    assert lyrics_active_index(times[0..count], 12.0, 0.0) == 1i64
+}

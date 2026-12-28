@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Blood v0.0.25 global keystroke Text Snippet trigger matcher.
+
+namespace vorssaint_core
+
+priv fn ascii_eq_fold(a: [u8], b: [u8], ignore_case: bool) -> bool {
+    if a.len() != b.len() { return false }
+    let i = 0u64
+    let n = a.len()
+    while i < n {
+        let ca = a[i]
+        let cb = b[i]
+        if ignore_case {
+            if ca >= 65u8 && ca <= 90u8 { ca += 32u8 }
+            if cb >= 65u8 && cb <= 90u8 { cb += 32u8 }
+        }
+        if ca != cb { return false }
+        i += 1u64
+    }
+    true
+}
+
+/// Returns 1 if `buffer` ends with `trigger` (respecting `ignore_case` for ASCII bytes).
+@export("vcore_snippet_completes")
+pub fn snippet_completes(buffer: [u8], trigger: [u8], ignore_case: u8) -> u8 {
+    let bl = buffer.len()
+    let tl = trigger.len()
+    if tl == 0u64 || bl < tl { return 0u8 }
+    let tail = buffer[bl - tl..bl]
+    if ascii_eq_fold(tail, trigger, ignore_case != 0u8) { 1u8 } else { 0u8 }
+}
+
+/// Finds the longest matching enabled ASCII snippet trigger against `buffer`.
+/// Returns matching snippet index `>= 0`, or `-1` if none match.
+@export("vcore_snippet_match_best")
+pub fn snippet_match_best(
+    buffer: [u8],
+    triggers_buf: [u8],
+    trigger_starts: [u64],
+    trigger_lens: [u64],
+    enabled_flags: [u8],
+    ignore_case_flags: [u8],
+    expansion_match_flags: [u8],
+) -> i64 {
+    let count = trigger_starts.len()
+    if trigger_lens.len() < count { count = trigger_lens.len() }
+    if enabled_flags.len() < count { count = enabled_flags.len() }
+    if ignore_case_flags.len() < count { count = ignore_case_flags.len() }
+    if expansion_match_flags.len() < count { count = expansion_match_flags.len() }
+
+    let best_idx = -1i64
+    let best_len = 0u64
+    let bl = buffer.len()
+    let i = 0u64
+    while i < count {
+        if enabled_flags[i] != 0u8 && expansion_match_flags[i] != 0u8 {
+            let s = trigger_starts[i]
+            let l = trigger_lens[i]
+            if l > 0u64 && l > best_len && bl >= l && s <= triggers_buf.len() && l <= triggers_buf.len() - s {
+                let trig = triggers_buf[s..s + l]
+                if ascii_eq_fold(buffer[bl - l..bl], trig, ignore_case_flags[i] != 0u8) {
+                    best_idx = i.to_i64()
+                    best_len = l
+                }
+            }
+        }
+        i += 1u64
+    }
+    best_idx
+}
+
+/// Returns 1 if `replacement` contains `{{clipboard}}`.
+@export("vcore_snippet_needs_clipboard")
+pub fn snippet_needs_clipboard(replacement: [u8]) -> u8 {
+    if bytes_contain(replacement, b"{{clipboard}}") { 1u8 } else { 0u8 }
+}
+
+test "snippet trigger matching chooses longest" {
+    let trigs = b";email;email2"
+    let starts: [u64; 2] = [0u64, 6u64]
+    let lens: [u64; 2] = [6u64, 7u64]
+    let en: [u8; 2] = [1u8, 1u8]
+    let ic: [u8; 2] = [1u8, 1u8]
+    let ex: [u8; 2] = [1u8, 1u8]
+    assert snippet_match_best(b"hi ;EMAIL2", trigs, starts, lens, en, ic, ex) == 1i64
+    assert snippet_match_best(b"hi ;email", trigs, starts, lens, en, ic, ex) == 0i64
+    assert snippet_match_best(b"hi ;nope", trigs, starts, lens, en, ic, ex) == -1i64
+    assert snippet_needs_clipboard(b"Paste: {{clipboard}}!") == 1u8
+    assert snippet_needs_clipboard(b"Plain text") == 0u8
+}

@@ -1,0 +1,178 @@
+// Small pure-logic gates and transforms mirroring:
+// - `BatteryTimeSupport.swift`
+// - `SustainedAlertGate.swift`
+// - `NotchMusicSupport.swift` (`NotchArtworkTint`)
+// - `CommandBarLinks.swift` (`escaped`)
+
+fn is_finite_sg(v: f64) -> bool {
+    v == v && (v - v) == 0.0f64
+}
+
+/// Returns remaining battery seconds or `-1` when unavailable/charging/out of range.
+@export("vcore_battery_remaining_seconds")
+pub fn battery_remaining_seconds(
+    minutes: i64,
+    has_minutes: u8,
+    external_connected: u8,
+    is_charging: u8,
+) -> i64 {
+    if external_connected != 0u8 || is_charging != 0u8 || has_minutes == 0u8 { return -1i64 }
+    if minutes < 1i64 || minutes >= 10080i64 { return -1i64 }
+    minutes * 60i64
+}
+
+/// Splits positive finite seconds into `[hours, minutes]` matching `BatteryTimeSupport.formatted`.
+/// Returns 1 when valid, 0 otherwise.
+@export("vcore_battery_formatted_parts")
+pub fn battery_formatted_parts(seconds: f64, mut out_hm: [i64]) -> u8 {
+    if out_hm.len() < 2u64 || !is_finite_sg(seconds) || seconds <= 0.0f64 { return 0u8 }
+    let mins_f = seconds / 60.0f64
+    if mins_f >= 9.223372036854776e18f64 { return 0u8 }
+    let total_minutes = mins_f.to_i64()
+    if total_minutes < 1i64 { total_minutes = 1i64 }
+    out_hm[0] = total_minutes / 60i64
+    out_hm[1] = total_minutes % 60i64
+    1u8
+}
+
+/// Advances a `SustainedAlertGate` by one reading.
+/// Returns 1 when alert threshold has been held for at least `sustained_secs`.
+@export("vcore_sustained_alert_step")
+pub fn sustained_alert_step(
+    reading: f64,
+    has_reading: u8,
+    threshold: f64,
+    read_at: f64,
+    has_read_at: u8,
+    sustained_secs: f64,
+    mut state_has_since: [u8],
+    mut state_since: [f64],
+    mut state_has_last: [u8],
+    mut state_last: [f64],
+) -> u8 {
+    if state_has_since.len() < 1u64 || state_since.len() < 1u64 || state_has_last.len() < 1u64 || state_last.len() < 1u64 {
+        return 0u8
+    }
+    if has_reading == 0u8 || has_read_at == 0u8 || !(reading >= threshold) {
+        state_has_since[0] = 0u8
+        state_since[0] = 0.0f64
+        state_has_last[0] = 0u8
+        state_last[0] = 0.0f64
+        return 0u8
+    }
+    if state_has_last[0] != 0u8 && read_at == state_last[0] {
+        return 0u8
+    }
+    state_has_last[0] = 1u8
+    state_last[0] = read_at
+    if state_has_since[0] == 0u8 {
+        state_has_since[0] = 1u8
+        state_since[0] = read_at
+        return 0u8
+    }
+    if read_at - state_since[0] >= sustained_secs { 1u8 } else { 0u8 }
+}
+
+/// Computes deepened cover-art halo tint mirroring `NotchArtworkTint.from(red:green:blue:)`.
+/// Writes `[r, g, b]` into `out_rgb`. Returns 1 when chromatic, 0 when neutral/invalid.
+@export("vcore_notch_artwork_tint")
+pub fn notch_artwork_tint(red: f64, green: f64, blue: f64, mut out_rgb: [f64]) -> u8 {
+    if out_rgb.len() < 3u64 { return 0u8 }
+    if !is_finite_sg(red) || !is_finite_sg(green) || !is_finite_sg(blue) { return 0u8 }
+    if red < 0.0f64 || red > 1.0f64 || green < 0.0f64 || green > 1.0f64 || blue < 0.0f64 || blue > 1.0f64 {
+        return 0u8
+    }
+    let highest = red
+    if green > highest { highest = green }
+    if blue > highest { highest = blue }
+    let lowest = red
+    if green < lowest { lowest = green }
+    if blue < lowest { lowest = blue }
+    if highest <= 0.05f64 { return 0u8 }
+    let range = highest - lowest
+    if range / highest < 0.12f64 { return 0u8 }
+    let r = (red - lowest) / range * 0.86f64 + 0.06f64
+    let g = (green - lowest) / range * 0.86f64 + 0.06f64
+    let b = (blue - lowest) / range * 0.86f64 + 0.06f64
+    if r < 0.0f64 { r = 0.0f64 } else if r > 1.0f64 { r = 1.0f64 }
+    if g < 0.0f64 { g = 0.0f64 } else if g > 1.0f64 { g = 1.0f64 }
+    if b < 0.0f64 { b = 0.0f64 } else if b > 1.0f64 { b = 1.0f64 }
+    out_rgb[0] = r
+    out_rgb[1] = g
+    out_rgb[2] = b
+    1u8
+}
+
+fn is_rfc3986_unreserved(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8)
+        || (b >= 97u8 && b <= 122u8)
+        || (b >= 48u8 && b <= 57u8)
+        || b == 45u8
+        || b == 46u8
+        || b == 95u8
+        || b == 126u8
+}
+
+fn hex_upper(nibble: u8) -> u8 {
+    if nibble < 10u8 { 48u8 + nibble } else { 55u8 + nibble }
+}
+
+/// Percent-encodes UTF-8 bytes outside RFC 3986 unreserved (`A-Z a-z 0-9 - . _ ~`).
+/// Returns total required byte count; writes into `out_buf` when `out_buf.len()` suffices.
+@export("vcore_url_escape_unreserved")
+pub fn url_escape_unreserved(input: [u8], mut out_buf: [u8]) -> u64 {
+    let n = input.len()
+    let needed = 0u64
+    let i = 0u64
+    while i < n {
+        if is_rfc3986_unreserved(input[i]) {
+            needed += 1u64
+        } else {
+            needed += 3u64
+        }
+        i += 1u64
+    }
+    if needed > out_buf.len() { return needed }
+    let w = 0u64
+    i = 0u64
+    while i < n {
+        let b = input[i]
+        if is_rfc3986_unreserved(b) {
+            out_buf[w] = b
+            w += 1u64
+        } else {
+            out_buf[w] = 37u8
+            out_buf[w + 1u64] = hex_upper(b >> 4u8)
+            out_buf[w + 2u64] = hex_upper(b & 15u8)
+            w += 3u64
+        }
+        i += 1u64
+    }
+    needed
+}
+
+test "system gates battery, sustained alert, artwork tint, url escape" {
+    assert battery_remaining_seconds(120i64, 1u8, 0u8, 0u8) == 7200i64
+    assert battery_remaining_seconds(120i64, 1u8, 1u8, 0u8) == -1i64
+    let hm = [0i64, 0i64]
+    assert battery_formatted_parts(5400.0f64, mut hm) == 1u8 && hm[0] == 1i64 && hm[1] == 30i64
+    assert battery_formatted_parts(10.0f64, mut hm) == 1u8 && hm[0] == 0i64 && hm[1] == 1i64
+
+    let hs = [0u8]
+    let s = [0.0f64]
+    let hl = [0u8]
+    let l = [0.0f64]
+    assert sustained_alert_step(95.0f64, 1u8, 90.0f64, 10.0f64, 1u8, 12.0f64, mut hs, mut s, mut hl, mut l) == 0u8
+    assert sustained_alert_step(95.0f64, 1u8, 90.0f64, 10.0f64, 1u8, 12.0f64, mut hs, mut s, mut hl, mut l) == 0u8
+    assert sustained_alert_step(95.0f64, 1u8, 90.0f64, 22.0f64, 1u8, 12.0f64, mut hs, mut s, mut hl, mut l) == 1u8
+    assert sustained_alert_step(80.0f64, 1u8, 90.0f64, 25.0f64, 1u8, 12.0f64, mut hs, mut s, mut hl, mut l) == 0u8
+
+    let rgb = [0.0f64, 0.0f64, 0.0f64]
+    assert notch_artwork_tint(0.5f64, 0.5f64, 0.5f64, mut rgb) == 0u8
+    assert notch_artwork_tint(0.8f64, 0.2f64, 0.4f64, mut rgb) == 1u8 && rgb[0] > 0.9f64 && rgb[1] < 0.1f64
+
+    let out = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    let written = url_escape_unreserved(b"a+b c~", mut out)
+    assert written == 10u64
+    assert out[0] == 97u8 && out[1] == 37u8 && out[2] == 50u8 && out[3] == 66u8
+}
