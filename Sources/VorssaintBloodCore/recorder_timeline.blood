@@ -1,0 +1,461 @@
+// Blood <-> Rust hybrid recorder motion pipeline + timeline kernels mirroring
+// `RecorderMotion.swift` and `RecorderSupport.swift`.
+//
+// `vcore_motion_solve_timeline` orchestrates Rust's LLVM-22 numeric kernels
+// (`vrs_motion_resample_points`, `vrs_motion_filtfilt`, `vrs_motion_anchor_batch`)
+// inside Blood-owned buffers and finishes with Blood's O(N) shake restoration
+// and two-pass idle pointer-opacity curve in a single Swift -> native crossing.
+
+extern service RustMotion {
+    fn resample_points(
+        @ptr times: [f64],
+        @ptr xs: [f64],
+        @ptr ys: [f64],
+        sample_count: u64,
+        frame_rate: i64,
+        duration: f64,
+        @ptr mut out_xs: [f64],
+        @ptr mut out_ys: [f64],
+        out_cap: u64,
+    ) -> u64 = "vrs_motion_resample_points"
+    fn filtfilt(
+        @ptr values: [f64],
+        len: u64,
+        alpha: f64,
+        @ptr mut out: [f64],
+    ) -> u8 = "vrs_motion_filtfilt"
+    fn anchor_batch(
+        @ptr sm_xs: [f64],
+        @ptr sm_ys: [f64],
+        @ptr raw_xs: [f64],
+        @ptr raw_ys: [f64],
+        count: u64,
+        @ptr click_times: [f64],
+        @ptr click_downs: [u8],
+        click_count: u64,
+        frame_rate: i64,
+        @ptr mut out_xs: [f64],
+        @ptr mut out_ys: [f64],
+    ) -> u8 = "vrs_motion_anchor_batch"
+}
+
+fn clamp01(t: f64) -> f64 {
+    if t < 0.0f64 { 0.0f64 } else if t > 1.0f64 { 1.0f64 } else { t }
+}
+
+fn smoothstep_bl(t: f64) -> f64 {
+    let x = clamp01(t)
+    x * x * (3.0f64 - 2.0f64 * x)
+}
+
+fn is_finite_rt(v: f64) -> bool {
+    v == v && (v - v) == 0.0f64
+}
+
+fn abs_f64(v: f64) -> f64 {
+    if v < 0.0f64 { -v } else { v }
+}
+
+/// Critically damped spring over an entire timeline (240 Hz substeps).
+@export("vcore_motion_spring_path")
+pub fn motion_spring_path(targets: [f64], frame_rate: i64, mut out_vals: [f64]) -> u8 {
+    let n = targets.len()
+    if out_vals.len() < n { return 0u8 }
+    if n == 0u64 { return 1u8 }
+    if n == 1u64 {
+        out_vals[0] = targets[0]
+        return 1u8
+    }
+    let fps = if frame_rate > 1i64 { frame_rate.to_f64() } else { 1.0f64 }
+    let frame_step = 1.0f64 / fps
+    let substep = 1.0f64 / 240.0f64
+    let stiffness = 200.0f64
+    let mass = 2.25f64
+    let damping = 40.0f64
+    let value = targets[0]
+    let velocity = 0.0f64
+    let i = 0u64
+    while i < n {
+        let target = targets[i]
+        let elapsed = 0.0f64
+        while elapsed < frame_step {
+            let rem = frame_step - elapsed
+            let dt = if substep < rem { substep } else { rem }
+            if dt > 0.0f64 {
+                let accel = (stiffness * (target - value) - damping * velocity) / mass
+                velocity += accel * dt
+                value += velocity * dt
+            }
+            elapsed += substep
+        }
+        out_vals[i] = value
+        i += 1u64
+    }
+    1u8
+}
+
+fn motion_pointer_opacity_n(xs: [f64], ys: [f64], n: u64, frame_rate: i64, mut out_op: [f64]) -> u8 {
+    if xs.len() < n || ys.len() < n || out_op.len() < n { return 0u8 }
+    if n == 0u64 { return 1u8 }
+    if n == 1u64 {
+        out_op[0] = 1.0f64
+        return 1u8
+    }
+    let fps = if frame_rate > 1i64 { frame_rate.to_f64() } else { 1.0f64 }
+    let step = 1.0f64 / fps
+    let idle_delay = 2.5f64
+    let idle_fade_out = 0.4f64
+    let idle_fade_in = 0.25f64
+    let idle_travel_sq = 0.0006f64 * 0.0006f64
+
+    let still_for: Vec<f64> = []
+    still_for.push(0.0f64)
+    let i = 1u64
+    while i < n {
+        let dx = xs[i] - xs[i - 1u64]
+        let dy = ys[i] - ys[i - 1u64]
+        if dx * dx + dy * dy > idle_travel_sq {
+            still_for.push(0.0f64)
+        } else {
+            still_for.push(still_for[i - 1u64] + step)
+        }
+        i += 1u64
+    }
+
+    let until_moves: Vec<f64> = []
+    let fill = 0u64
+    while fill < n {
+        until_moves.push(1.0e308f64)
+        fill += 1u64
+    }
+    let j = n - 1u64
+    while j > 0u64 {
+        j -= 1u64
+        if still_for[j + 1u64] == 0.0f64 {
+            until_moves[j] = 0.0f64
+        } else {
+            until_moves[j] = until_moves[j + 1u64] + step
+        }
+    }
+
+    i = 0u64
+    while i < n {
+        let um = until_moves[i]
+        let waking = if um <= idle_fade_in { 1.0f64 - um / idle_fade_in } else { 0.0f64 }
+        let sf = still_for[i]
+        let sleeping = 0.0f64
+        if sf > idle_delay {
+            let s = (sf - idle_delay) / idle_fade_out
+            sleeping = if s > 1.0f64 { 1.0f64 } else { s }
+        }
+        let hidden = sleeping - waking
+        if hidden < 0.0f64 { hidden = 0.0f64 }
+        out_op[i] = 1.0f64 - smoothstep_bl(hidden)
+        i += 1u64
+    }
+    1u8
+}
+
+/// Two-pass idle pointer-opacity curve (fades out after 2.5s still, fades in
+/// 0.25s before moving again). Matches `RecorderMotion.pointerOpacity`.
+@export("vcore_motion_pointer_opacity")
+pub fn motion_pointer_opacity(xs: [f64], ys: [f64], frame_rate: i64, mut out_op: [f64]) -> u8 {
+    motion_pointer_opacity_n(xs, ys, xs.len(), frame_rate, mut out_op)
+}
+
+/// Computes `RecorderMotion.focusClusters`. Returns cluster count (or 0 on overflow).
+@export("vcore_motion_focus_clusters")
+pub fn motion_focus_clusters(
+    xs: [f64],
+    ys: [f64],
+    frame_rate: i64,
+    zoom: f64,
+    mut out_times: [f64],
+    mut out_cx: [f64],
+    mut out_cy: [f64],
+) -> u64 {
+    let n = xs.len()
+    if n == 0u64 || ys.len() < n { return 0u64 }
+    let cap = out_times.len()
+    if out_cx.len() < cap || out_cy.len() < cap || cap == 0u64 { return 0u64 }
+    let fps = if frame_rate > 1i64 { frame_rate.to_f64() } else { 1.0f64 }
+    let step = 1.0f64 / fps
+    let z = if zoom > 1.0f64 { zoom } else { 1.0f64 }
+    let max_w = 0.5f64 / z
+    let max_h = 0.7f64 / z
+
+    let min_x = xs[0]
+    let max_x = xs[0]
+    let min_y = ys[0]
+    let max_y = ys[0]
+    let started_at = 0.0f64
+    let count = 0u64
+    let i = 0u64
+    while i < n {
+        let px = xs[i]
+        let py = ys[i]
+        let nmin_x = if px < min_x { px } else { min_x }
+        let nmax_x = if px > max_x { px } else { max_x }
+        let nmin_y = if py < min_y { py } else { min_y }
+        let nmax_y = if py > max_y { py } else { max_y }
+        if (nmax_x - nmin_x) <= max_w && (nmax_y - nmin_y) <= max_h {
+            min_x = nmin_x
+            max_x = nmax_x
+            min_y = nmin_y
+            max_y = nmax_y
+        } else {
+            if count >= cap { return 0u64 }
+            out_times[count] = started_at
+            out_cx[count] = (min_x + max_x) * 0.5f64
+            out_cy[count] = (min_y + max_y) * 0.5f64
+            count += 1u64
+            min_x = px
+            max_x = px
+            min_y = py
+            max_y = py
+            started_at = i.to_f64() * step
+        }
+        i += 1u64
+    }
+    if count >= cap { return 0u64 }
+    out_times[count] = started_at
+    out_cx[count] = (min_x + max_x) * 0.5f64
+    out_cy[count] = (min_y + max_y) * 0.5f64
+    count + 1u64
+}
+
+fn even_side_bl(v: f64) -> f64 {
+    if !is_finite_rt(v) { return 32.0f64 }
+    let r = v.floor()
+    if r < 32.0f64 { r = 32.0f64 }
+    let ir = r.to_i64()
+    if ir % 2i64 == 0i64 { r } else { r - 1.0f64 }
+}
+
+/// Snaps a picked recording pixel rect to whole even pixels inside `bounds`.
+@export("vcore_recorder_snapped_rect")
+pub fn recorder_snapped_rect(
+    rx: f64, ry: f64, rw: f64, rh: f64,
+    bx: f64, by: f64, bw: f64, bh: f64,
+    mut out_rect: [f64],
+) -> u8 {
+    if out_rect.len() < 4u64 { return 0u8 }
+    if !is_finite_rt(rx) || !is_finite_rt(ry) || !is_finite_rt(rw) || !is_finite_rt(rh) {
+        out_rect[0] = bx
+        out_rect[1] = by
+        out_rect[2] = even_side_bl(bw)
+        out_rect[3] = even_side_bl(bh)
+        return 1u8
+    }
+    let b_max_x = bx + bw
+    let b_max_y = by + bh
+    let ix0 = if rx > bx { rx } else { bx }
+    let iy0 = if ry > by { ry } else { by }
+    let ix1 = if (rx + rw) < b_max_x { rx + rw } else { b_max_x }
+    let iy1 = if (ry + rh) < b_max_y { ry + rh } else { b_max_y }
+    let cx = if ix1 > ix0 && iy1 > iy0 { ix0 } else { bx }
+    let cy = if ix1 > ix0 && iy1 > iy0 { iy0 } else { by }
+    let cw = if ix1 > ix0 && iy1 > iy0 { ix1 - ix0 } else { bw }
+    let ch = if ix1 > ix0 && iy1 > iy0 { iy1 - iy0 } else { bh }
+
+    let ox = cx.floor()
+    let oy = cy.floor()
+    let ow = even_side_bl(cw)
+    let oh = even_side_bl(ch)
+    if ox + ow > b_max_x {
+        let shifted = (b_max_x - ow).floor()
+        ox = if shifted > bx { shifted } else { bx }
+    }
+    if oy + oh > b_max_y {
+        let shifted = (b_max_y - oh).floor()
+        oy = if shifted > by { shifted } else { by }
+    }
+    let rem_w = b_max_x - ox
+    let rem_h = b_max_y - oy
+    ow = even_side_bl(if ow < rem_w { ow } else { rem_w })
+    oh = even_side_bl(if oh < rem_h { oh } else { rem_h })
+    out_rect[0] = ox
+    out_rect[1] = oy
+    out_rect[2] = ow
+    out_rect[3] = oh
+    1u8
+}
+
+/// Applies O(N) shake restoration over raw/smoothed tracks (replacing Swift's
+/// repeated per-frame array allocations). `out_xs` and `out_ys` hold the
+/// smoothed+anchored track on entry and receive raw points inside shakes.
+fn apply_shake_restore(
+    raw_xs: [f64],
+    raw_ys: [f64],
+    n: u64,
+    frame_rate: i64,
+    mut out_xs: [f64],
+    mut out_ys: [f64],
+) {
+    if n < 4u64 || raw_xs.len() < n || raw_ys.len() < n || out_xs.len() < n || out_ys.len() < n { return }
+    let fps = if frame_rate > 1i64 { frame_rate.to_f64() } else { 1.0f64 }
+    let span_f = (0.1f64 * fps).round()
+    let span = span_f.to_i64()
+    if span < 2i64 { span = 2i64 }
+    let half = (span / 2i64).to_u64()
+    let threshold = 0.015f64 * 4.0f64
+
+    // Precompute per-step distances and horizontal direction signs once in O(N).
+    let step_dist: Vec<f64> = []
+    let step_sign: Vec<i64> = []
+    step_dist.push(0.0f64)
+    step_sign.push(0i64)
+    let k = 1u64
+    while k < n {
+        let dx = raw_xs[k] - raw_xs[k - 1u64]
+        let dy = raw_ys[k] - raw_ys[k - 1u64]
+        step_dist.push((dx * dx + dy * dy).sqrt())
+        step_sign.push(if dx > 0.0f64 { 1i64 } else if dx < 0.0f64 { -1i64 } else { 0i64 })
+        k += 1u64
+    }
+
+    let i = 0u64
+    while i < n {
+        let lower = if i > half { i - half } else { 0u64 }
+        let upper = if i + half < n { i + half } else { n - 1u64 }
+        if upper >= lower + 3u64 {
+            let travel = 0.0f64
+            let reversals = 0i64
+            let prev_sign = 0i64
+            let m = lower + 1u64
+            while m <= upper {
+                travel += step_dist[m]
+                let s = step_sign[m]
+                if s != 0i64 && prev_sign != 0i64 && s != prev_sign {
+                    reversals += 1i64
+                }
+                if s != 0i64 { prev_sign = s }
+                m += 1u64
+            }
+            if travel > threshold && reversals >= 3i64 {
+                out_xs[i] = raw_xs[i]
+                out_ys[i] = raw_ys[i]
+            }
+        }
+        i += 1u64
+    }
+}
+
+/// True Blood <-> Rust hybrid pipeline! Runs in ONE Swift -> native crossing:
+/// 1. Rust `vrs_motion_resample_points` resamples raw samples onto the uniform grid
+/// 2. Rust `vrs_motion_filtfilt` smooths X and Y (zero-phase IIR) when `apply_smoothing != 0`
+/// 3. Rust `vrs_motion_anchor_batch` anchors clicks back onto raw coordinates
+/// 4. Blood `apply_shake_restore` restores raw motion inside shakes in O(N) with zero copies
+/// 5. Blood `motion_pointer_opacity` computes the idle fade-out / wake fade-in curve
+///
+/// Outputs: `out_raw_xs/ys`, `out_pos_xs/ys`, `out_opacity` (each of length `>= out_count`).
+/// Returns `1` on success, `0` on invalid sizes.
+@export("vcore_motion_solve_timeline")
+pub fn motion_solve_timeline(
+    times: [f64],
+    xs: [f64],
+    ys: [f64],
+    click_times: [f64],
+    click_downs: [u8],
+    frame_rate: i64,
+    duration: f64,
+    alpha: f64,
+    apply_smoothing: u8,
+    mut out_raw_xs: [f64],
+    mut out_raw_ys: [f64],
+    mut out_pos_xs: [f64],
+    mut out_pos_ys: [f64],
+    mut out_opacity: [f64],
+) -> u8 needs { RustMotion } {
+    let sample_count = times.len()
+    let out_cap = out_raw_xs.len()
+    if out_cap == 0u64
+        || xs.len() < sample_count
+        || ys.len() < sample_count
+        || click_downs.len() < click_times.len()
+        || out_raw_ys.len() < out_cap
+        || out_pos_xs.len() < out_cap
+        || out_pos_ys.len() < out_cap
+        || out_opacity.len() < out_cap {
+        return 0u8
+    }
+
+    let written = RustMotion.resample_points(
+        times, xs, ys, sample_count, frame_rate, duration,
+        mut out_raw_xs, mut out_raw_ys, out_cap,
+    )
+    if written == 0u64 || written > out_cap {
+        return 0u8
+    }
+
+    if apply_smoothing != 0u8 && written > 1u64 {
+        let sm_xs: Vec<f64> = []
+        let sm_ys: Vec<f64> = []
+        let fi = 0u64
+        while fi < written {
+            sm_xs.push(0.0f64)
+            sm_ys.push(0.0f64)
+            fi += 1u64
+        }
+        if alpha > 0.0f64 && alpha < 1.0f64 {
+            if RustMotion.filtfilt(out_raw_xs, written, alpha, mut sm_xs) == 0u8 { return 0u8 }
+            if RustMotion.filtfilt(out_raw_ys, written, alpha, mut sm_ys) == 0u8 { return 0u8 }
+        } else {
+            let c = 0u64
+            while c < written {
+                sm_xs[c] = out_raw_xs[c]
+                sm_ys[c] = out_raw_ys[c]
+                c += 1u64
+            }
+        }
+        if click_times.len() > 0u64 {
+            let ok = RustMotion.anchor_batch(
+                sm_xs.view_of(), sm_ys.view_of(), out_raw_xs, out_raw_ys, written,
+                click_times, click_downs, click_times.len(), frame_rate,
+                mut out_pos_xs, mut out_pos_ys,
+            )
+            if ok == 0u8 { return 0u8 }
+        } else {
+            let c = 0u64
+            while c < written {
+                out_pos_xs[c] = sm_xs[c]
+                out_pos_ys[c] = sm_ys[c]
+                c += 1u64
+            }
+        }
+        apply_shake_restore(out_raw_xs, out_raw_ys, written, frame_rate, mut out_pos_xs, mut out_pos_ys)
+    } else {
+        let c = 0u64
+        while c < written {
+            out_pos_xs[c] = out_raw_xs[c]
+            out_pos_ys[c] = out_raw_ys[c]
+            c += 1u64
+        }
+    }
+
+    let _ = motion_pointer_opacity_n(out_pos_xs, out_pos_ys, written, frame_rate, mut out_opacity)
+    1u8
+}
+
+test "recorder timeline spring, opacity, clusters, snapped rect" {
+    let targets = [1.0f64, 1.0f64, 2.0f64, 2.0f64, 2.0f64]
+    let sp = [0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64]
+    assert motion_spring_path(targets, 60i64, mut sp) == 1u8
+    assert abs_f64(sp[0] - 1.0f64) < 1.0e-6f64 && sp[2] > 1.0f64 && sp[4] > sp[2]
+
+    let xs = [0.1f64, 0.1f64, 0.5f64, 0.9f64]
+    let ys = [0.1f64, 0.1f64, 0.1f64, 0.1f64]
+    let op = [0.0f64, 0.0f64, 0.0f64, 0.0f64]
+    assert motion_pointer_opacity(xs, ys, 60i64, mut op) == 1u8
+    assert op[0] > 0.99f64 && op[3] > 0.99f64
+
+    let ot = [0.0f64, 0.0f64, 0.0f64, 0.0f64]
+    let ox = [0.0f64, 0.0f64, 0.0f64, 0.0f64]
+    let oy = [0.0f64, 0.0f64, 0.0f64, 0.0f64]
+    let cc = motion_focus_clusters(xs, ys, 60i64, 2.0f64, mut ot, mut ox, mut oy)
+    assert cc == 3u64
+
+    let r = [0.0f64, 0.0f64, 0.0f64, 0.0f64]
+    assert recorder_snapped_rect(10.4f64, 20.6f64, 101.9f64, 99.8f64, 0.0f64, 0.0f64, 1000.0f64, 800.0f64, mut r) == 1u8
+    assert r[0] == 10.0f64 && r[1] == 20.0f64 && r[2] == 100.0f64 && r[3] == 98.0f64
+}

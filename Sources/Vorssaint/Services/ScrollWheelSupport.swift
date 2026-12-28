@@ -3,6 +3,8 @@
 
 import Foundation
 import CoreGraphics
+import VorssaintBloodCore
+import VorssaintRustCore
 
 enum ScrollHorizontalModifier: String, CaseIterable {
     case shift, option, control, command
@@ -251,9 +253,9 @@ enum ScrollWheelSupport {
     }
 
     static func zoomDelta(point: Double, fixed: Double, line: Int64) -> Double? {
-        if point != 0 { return point }
-        if fixed != 0 { return fixed }
-        return line == 0 ? nil : Double(line)
+        var value: Double = 0
+        let ok = vcore_scroll_zoom_delta(point, fixed, line, &value, 1)
+        return (vcore_last_trap_code() == 0 && ok != 0) ? value : nil
     }
 
     static func zoomDelta(_ delta: Double, axis: ScrollWheelAxis,
@@ -378,14 +380,14 @@ enum ScrollWheelSupport {
                               shiftRedirectsVertical: Bool,
                               invertVertical: Bool,
                               invertHorizontal: Bool) -> ScrollWheelInversionPlan {
-        let shiftRedirectsVertically = shiftRedirectsVertical
-            && hasVerticalMovement
-            && !hasHorizontalMovement
-        return ScrollWheelInversionPlan(
-            vertical: hasVerticalMovement
-                && (shiftRedirectsVertically ? invertHorizontal : invertVertical),
-            horizontal: hasHorizontalMovement && invertHorizontal
+        let mask = vcore_scroll_inversion_plan(
+            hasVerticalMovement ? 1 : 0,
+            hasHorizontalMovement ? 1 : 0,
+            shiftRedirectsVertical ? 1 : 0,
+            invertVertical ? 1 : 0,
+            invertHorizontal ? 1 : 0
         )
+        return ScrollWheelInversionPlan(vertical: (mask & 1) != 0, horizontal: (mask & 2) != 0)
     }
 }
 
@@ -430,9 +432,7 @@ extension ScrollWheelSupport {
     /// Some drivers provide only points, so use those when both line fields
     /// are empty rather than dropping a real wheel event.
     static func discreteTicks(line: Int64, fixedPoint: Double, point: Int64) -> Double {
-        if line != 0 { return line > 0 ? 1 : -1 }
-        if fixedPoint.isFinite, fixedPoint != 0 { return fixedPoint }
-        return Double(point) / pointsPerLine
+        vrs_scroll_discrete_ticks(line, fixedPoint, point)
     }
 
     /// The notch count of a continuous wheel event, in lines. The point field
@@ -447,9 +447,7 @@ extension ScrollWheelSupport {
     /// multiplied out. A high-resolution wheel's fraction of a notch stays a
     /// fraction, and the sign is untouched.
     static func linearLines(ticks: Double, linesPerNotch: Int) -> Double {
-        guard ticks.isFinite, ticks != 0 else { return 0 }
-        let lines = min(abs(ticks), 1) * Double(sanitizedLinesPerNotch(linesPerNotch))
-        return ticks < 0 ? -lines : lines
+        vrs_scroll_linear_lines(ticks, Int64(linesPerNotch))
     }
 
     /// The fields to write back into a wheel event under linear scrolling,

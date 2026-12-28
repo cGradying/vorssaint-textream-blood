@@ -17,6 +17,7 @@ uint8_t vrs_motion_filtfilt(const double *values_ptr, size_t len, double alpha, 
 size_t vrs_motion_resample_points(const double *times_ptr, const double *xs_ptr, const double *ys_ptr, size_t sample_count, int64_t frame_rate, double duration, double *out_xs_ptr, double *out_ys_ptr, size_t out_cap);
 uint8_t vrs_motion_anchor_batch(const double *sm_xs_ptr, const double *sm_ys_ptr, const double *raw_xs_ptr, const double *raw_ys_ptr, size_t count, const double *click_times_ptr, const uint8_t *click_downs_ptr, size_t click_count, int64_t frame_rate, double *out_xs_ptr, double *out_ys_ptr);
 uint8_t vrs_motion_is_shaking(const double *xs_ptr, const double *ys_ptr, size_t count, int64_t index, int64_t frame_rate);
+uint8_t vrs_motion_spring_path(const double *targets_ptr, size_t len, int64_t frame_rate, double *out_ptr);
 
 /* Keyboard debounce gate */
 uint8_t vrs_kb_eval_event(int64_t key_code, uint8_t is_auto_repeat, uint8_t is_key_down, uint64_t timestamp_ns, int64_t window_ms, uint8_t enabled, uint8_t *state_flags_ptr, uint64_t *state_u64s_ptr, int64_t *last_key_ptr);
@@ -57,6 +58,14 @@ uint8_t vrs_win_settled_refresh_accepts(const double *actual_ptr, const double *
 int32_t vrs_pbatt_parse_percent(const uint8_t *bytes_ptr, size_t len);
 uint8_t vrs_pbatt_classify_kind(const uint8_t *text_ptr, size_t text_len, const int64_t *usages_flat_ptr, size_t usage_count);
 uint8_t vrs_pbatt_should_refresh(double now, double last_started, double last_finished, uint8_t is_running, double interval);
+
+/* Media sizing & scroll wheel math */
+uint8_t vrs_media_video_size_plan(int64_t target_bytes, double duration, double src_w, double src_h, double frame_rate, uint8_t has_audio, double scale, double *out_size_ptr, int64_t *out_rates_ptr);
+uint8_t vrs_media_gif_size_plan(int64_t width, double fps, int64_t actual_bytes, int64_t target_bytes, int64_t *out_width_ptr, double *out_fps_ptr);
+uint8_t vrs_media_target_size(uint8_t kind, double src_w, double src_h, int64_t max_dim, int64_t width, int64_t height, double *out_w_ptr, double *out_h_ptr);
+double vrs_media_gif_start_fps(double duration, double preferred);
+double vrs_scroll_discrete_ticks(int64_t line, double fixed_point, int64_t point);
+double vrs_scroll_linear_lines(double ticks, int64_t lines_per_notch);
 
 #ifdef __cplusplus
 }

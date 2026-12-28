@@ -2,17 +2,18 @@
 
 Zero-dependency Rust (`std`-only) static library (`libvorssaint_rust_core.a`, `vrs_*` C ABI) complementing `Sources/VorssaintBloodCore/` for Vorssaint's pure-logic subsystems.
 
-## Modules (9 modules, 31 `vrs_*` exports)
+## Modules (10 modules, 38 `vrs_*` exports, `2,411` LOC)
 
-- `recorder_motion.rs` — smoothstep/smootherstep, overlay opacity, zero-phase `filtfilt`, resampling, click anchoring, shake detection
+- `recorder_motion.rs` — smoothstep/smootherstep, overlay opacity, zero-phase `filtfilt`, resampling, click anchoring, shake detection *(also called directly from Blood `recorder_timeline.blood` via `extern service RustMotion`)*
 - `keyboard_debounce.rs` — per-key bounce gate with stale-clock sanitization
 - `disk_smart.rs` — volume capacity math, NVMe data-unit bytes, SMART Kelvin→Celsius, wear health %, filesystem labels
 - `app_updates.rs` — numeric-aware version core extraction, comparison, `is_newer`, `is_uncomparable`
 - `agent_summary.rs` — timestamp bucket bisection and 5-hour Claude usage block rollup
 - `expr_eval.rs` — pure ASCII arithmetic fast-path (rejects units, `%`, commas, and non-ASCII to fall back to Swift)
-- `brightness_ddc.rs` — DDC/CI packet framing & XOR checksum, reply parser, 50 ms pacing, gamma LUT scaling, brightness key decoder
+- `brightness_ddc.rs` — DDC/CI packet framing & XOR checksum, reply parser *(kept in Rust; Swift uses inline 10-byte loop where faster)*, 50 ms pacing, gamma LUT scaling, brightness key decoder
 - `window_layout.rs` — all 41 tiling rectangles, screen/window gap clamping, anchored rects, directional neighbour search, settle tolerance check
 - `peripheral_battery.rs` — ASCII percent parsing, device kind classification (text + HID usages), Bluetooth refresh throttle
+- `scroll_media.rs` — video/GIF target-size plans, GIF start FPS, discrete/linear scroll tick normalization, spring solver benchmark kernel
 
 ## Build
 

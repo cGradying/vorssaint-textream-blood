@@ -128,19 +128,18 @@ enum DiskSupport {
         if rawType.utf8.allSatisfy({ $0 < 0x80 }) {
             var typeCopy = rawType
             var nameCopy = name ?? ""
-            var out = [UInt8](repeating: 0, count: 16)
-            let n = typeCopy.withUTF8 { tp in
-                nameCopy.withUTF8 { np in
-                    out.withUnsafeMutableBufferPointer { op in
-                        vrs_disk_fs_label(
-                            tp.baseAddress, tp.count,
-                            np.baseAddress, np.count,
-                            op.baseAddress, op.count
-                        )
+            var out: (UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8,
+                      UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8) =
+                (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+            return withUnsafeMutableBytes(of: &out) { op in
+                let ptr = op.baseAddress!.assumingMemoryBound(to: UInt8.self)
+                let n = typeCopy.withUTF8 { tp in
+                    nameCopy.withUTF8 { np in
+                        vrs_disk_fs_label(tp.baseAddress, tp.count, np.baseAddress, np.count, ptr, 16)
                     }
                 }
+                return n > 0 ? String(decoding: UnsafeBufferPointer(start: ptr, count: n), as: UTF8.self) : nil
             }
-            return n > 0 ? String(decoding: out.prefix(n), as: UTF8.self) : nil
         }
         guard let type = type?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
               !type.isEmpty else { return nil }

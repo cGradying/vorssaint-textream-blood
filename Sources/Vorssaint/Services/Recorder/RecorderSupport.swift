@@ -5,6 +5,7 @@ import Accelerate
 import CoreGraphics
 import CoreMedia
 import Foundation
+import VorssaintBloodCore
 
 /// Lets cancellation win while an asynchronous capture start is suspended.
 /// Stop waits for start to leave its await points before closing the writer,
@@ -300,6 +301,20 @@ enum RecorderSupport {
     /// came from. Shrinks rather than shifts when it would overflow, so the
     /// area never silently covers something the person did not choose.
     static func snappedPixelRect(_ rect: CGRect, in bounds: CGRect) -> CGRect {
+        var out: (Double, Double, Double, Double) = (0, 0, 0, 0)
+        let ok = withUnsafeMutableBytes(of: &out) { op in
+            let ptr = op.baseAddress!.assumingMemoryBound(to: Double.self)
+            return vcore_recorder_snapped_rect(
+                Double(rect.origin.x), Double(rect.origin.y),
+                Double(rect.size.width), Double(rect.size.height),
+                Double(bounds.origin.x), Double(bounds.origin.y),
+                Double(bounds.size.width), Double(bounds.size.height),
+                ptr, 4
+            )
+        }
+        if vcore_last_trap_code() == 0, ok != 0 {
+            return CGRect(x: out.0, y: out.1, width: out.2, height: out.3)
+        }
         guard rect.width.isFinite, rect.height.isFinite,
               rect.origin.x.isFinite, rect.origin.y.isFinite
         else { return CGRect(origin: bounds.origin, size: evenSize(bounds.size)) }

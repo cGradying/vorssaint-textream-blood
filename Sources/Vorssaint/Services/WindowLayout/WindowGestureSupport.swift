@@ -3,6 +3,7 @@
 
 import CoreGraphics
 import Foundation
+import VorssaintBloodCore
 
 struct WindowGestureResizeEdges: OptionSet, Equatable {
     let rawValue: Int
@@ -88,52 +89,41 @@ enum WindowGestureSupport {
     /// and a press that never became one is always given back exactly once.
     static func decide(state: WindowGestureState,
                        input: WindowGestureInput) -> WindowGestureDecision {
+        let s: UInt8
         switch state {
-        case .idle:
-            if case .buttonDown(_, let chordMatched) = input {
-                return chordMatched ? .arm : .passThrough
-            }
-            return .passThrough
-
-        case .pending:
-            switch input {
-            case .buttonDragged(let tracked, let pastSlop):
-                guard tracked else { return .flushThenPass }
-                return pastSlop ? .promote : .hold
-            case .buttonUp(let tracked):
-                return tracked ? .replayThenPass : .flushThenPass
-            case .buttonDown(let sameButton, _):
-                // Same button pressing again means its release never arrived.
-                // The app never saw that press, so dropping it leaves nothing
-                // half done, and replaying it here would click at a stale
-                // spot. A different button means the first one is still held
-                // and its release is still coming, so that press has to go
-                // back or the app would get a release it never pressed.
-                return sameButton ? .restartAsIdle : .flushThenRestart
-            case .tapDisabled(let buttonStillDown):
-                // Giving the press back only closes into a whole click if a
-                // release is still coming. With the button already up, the
-                // release went to the app while the tap was off, so handing
-                // the press back now would leave it pressed with nothing to
-                // lift it.
-                return buttonStillDown ? .flushThenPass : .dropState
-            case .otherEvent, .accessibilityLost:
-                return .flushThenPass
-            }
-
-        case .active:
-            switch input {
-            case .buttonDragged(let tracked, _):
-                return tracked ? .applyMove : .passThrough
-            case .buttonUp(let tracked):
-                return tracked ? .applyFinish : .passThrough
-            case .buttonDown, .otherEvent:
-                return .passThrough
-            case .tapDisabled, .accessibilityLost:
-                // The app never received the press that started the gesture,
-                // so there is nothing to give back.
-                return .dropState
-            }
+        case .idle: s = 0
+        case .pending: s = 1
+        case .active: s = 2
+        }
+        let kind: UInt8
+        let f1: UInt8
+        let f2: UInt8
+        switch input {
+        case .buttonDown(let sameButton, let chordMatched):
+            kind = 0; f1 = sameButton ? 1 : 0; f2 = chordMatched ? 1 : 0
+        case .buttonDragged(let tracked, let pastSlop):
+            kind = 1; f1 = tracked ? 1 : 0; f2 = pastSlop ? 1 : 0
+        case .buttonUp(let tracked):
+            kind = 2; f1 = tracked ? 1 : 0; f2 = 0
+        case .otherEvent:
+            kind = 3; f1 = 0; f2 = 0
+        case .tapDisabled(let buttonStillDown):
+            kind = 4; f1 = buttonStillDown ? 1 : 0; f2 = 0
+        case .accessibilityLost:
+            kind = 5; f1 = 0; f2 = 0
+        }
+        switch vcore_gesture_decide(s, kind, f1, f2) {
+        case 1: return .arm
+        case 2: return .hold
+        case 3: return .promote
+        case 4: return .applyMove
+        case 5: return .applyFinish
+        case 6: return .replayThenPass
+        case 7: return .flushThenPass
+        case 8: return .dropState
+        case 9: return .restartAsIdle
+        case 10: return .flushThenRestart
+        default: return .passThrough
         }
     }
 
@@ -188,30 +178,12 @@ enum WindowGestureSupport {
     /// axes and edge regions in one. The center chooses its nearest edge, so
     /// resizing from anywhere in the window always has a visible result.
     static func resizeEdges(at point: CGPoint, in frame: CGRect) -> WindowGestureResizeEdges {
-        guard frame.width > 0, frame.height > 0 else { return [] }
-        let localX = min(max(point.x - frame.minX, 0), frame.width)
-        let localY = min(max(point.y - frame.minY, 0), frame.height)
-        var edges: WindowGestureResizeEdges = []
-
-        if localX < frame.width / 3 {
-            edges.insert(.left)
-        } else if localX > frame.width * 2 / 3 {
-            edges.insert(.right)
-        }
-        if localY < frame.height / 3 {
-            edges.insert(.top)
-        } else if localY > frame.height * 2 / 3 {
-            edges.insert(.bottom)
-        }
-
-        guard edges.isEmpty else { return edges }
-        let candidates: [(CGFloat, WindowGestureResizeEdges)] = [
-            (localX, .left),
-            (frame.width - localX, .right),
-            (localY, .top),
-            (frame.height - localY, .bottom),
-        ]
-        return candidates.min { $0.0 < $1.0 }?.1 ?? .right
+        let mask = vcore_gesture_resize_edges(
+            Double(point.x), Double(point.y),
+            Double(frame.origin.x), Double(frame.origin.y),
+            Double(frame.size.width), Double(frame.size.height)
+        )
+        return WindowGestureResizeEdges(rawValue: Int(mask))
     }
 
     /// AX window coordinates use a top-left origin. Resizing a top or left
@@ -317,22 +289,21 @@ enum WindowDirectionalGestureSupport {
     static func action(from origin: CGPoint,
                        to point: CGPoint,
                        activationDistance: CGFloat = activationDistance) -> WindowDirectionalAction? {
-        let dx = point.x - origin.x
-        let dy = point.y - origin.y
-        guard hypot(dx, dy) >= activationDistance else { return nil }
-
-        // Standard 8-way angular division (45° per slice):
-        var degrees = atan2(dy, dx) * 180.0 / .pi
-        if degrees < 0 { degrees += 360.0 }
-
-        if degrees >= 337.5 || degrees < 22.5 { return .rightHalf }
-        if degrees >= 22.5 && degrees < 67.5 { return .topRight }
-        if degrees >= 67.5 && degrees < 112.5 { return .topHalf }
-        if degrees >= 112.5 && degrees < 157.5 { return .topLeft }
-        if degrees >= 157.5 && degrees < 202.5 { return .leftHalf }
-        if degrees >= 202.5 && degrees < 247.5 { return .bottomLeft }
-        if degrees >= 247.5 && degrees < 292.5 { return .bottomHalf }
-        return .bottomRight
+        switch vcore_gesture_directional_action(
+            Double(origin.x), Double(origin.y),
+            Double(point.x), Double(point.y),
+            Double(activationDistance)
+        ) {
+        case 0: return .rightHalf
+        case 1: return .topRight
+        case 2: return .topHalf
+        case 3: return .topLeft
+        case 4: return .leftHalf
+        case 5: return .bottomLeft
+        case 6: return .bottomHalf
+        case 7: return .bottomRight
+        default: return nil
+        }
     }
 
     /// Holding the ring open keeps keys auto-repeating. Those repeats must not

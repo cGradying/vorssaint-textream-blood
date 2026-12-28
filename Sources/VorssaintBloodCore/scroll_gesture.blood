@@ -1,0 +1,149 @@
+// Hot-path CGEvent tap math mirroring `ScrollWheelSupport.swift` and
+// `WindowGestureSupport.swift`.
+
+fn is_finite_sg2(v: f64) -> bool {
+    v == v && (v - v) == 0.0f64
+}
+
+/// Custody state machine mirroring `WindowGestureSupport.decide`.
+/// state: 0=idle, 1=pending, 2=active
+/// input: 0=buttonDown, 1=buttonDragged, 2=buttonUp, 3=otherEvent, 4=tapDisabled, 5=accessibilityLost
+/// Returns: 0=passThrough, 1=arm, 2=hold, 3=promote, 4=applyMove, 5=applyFinish,
+///          6=replayThenPass, 7=flushThenPass, 8=dropState, 9=restartAsIdle, 10=flushThenRestart
+@export("vcore_gesture_decide")
+pub fn gesture_decide(state: u8, input_kind: u8, flag1: u8, flag2: u8) -> u8 {
+    if state == 0u8 {
+        if input_kind == 0u8 && flag2 != 0u8 { 1u8 } else { 0u8 }
+    } else if state == 1u8 {
+        if input_kind == 1u8 {
+            if flag1 == 0u8 { 7u8 } else if flag2 != 0u8 { 3u8 } else { 2u8 }
+        } else if input_kind == 2u8 {
+            if flag1 != 0u8 { 6u8 } else { 7u8 }
+        } else if input_kind == 0u8 {
+            if flag1 != 0u8 { 9u8 } else { 10u8 }
+        } else if input_kind == 4u8 {
+            if flag1 != 0u8 { 7u8 } else { 8u8 }
+        } else {
+            7u8
+        }
+    } else if state == 2u8 {
+        if input_kind == 1u8 {
+            if flag1 != 0u8 { 4u8 } else { 0u8 }
+        } else if input_kind == 2u8 {
+            if flag1 != 0u8 { 5u8 } else { 0u8 }
+        } else if input_kind == 4u8 || input_kind == 5u8 {
+            8u8
+        } else {
+            0u8
+        }
+    } else {
+        0u8
+    }
+}
+
+/// 9-region resize edge bitmask (`1=left, 2=right, 4=top, 8=bottom`).
+@export("vcore_gesture_resize_edges")
+pub fn gesture_resize_edges(px: f64, py: f64, fx: f64, fy: f64, fw: f64, fh: f64) -> u8 {
+    if !(fw > 0.0f64) || !(fh > 0.0f64) { return 0u8 }
+    let lx = px - fx
+    if lx < 0.0f64 { lx = 0.0f64 } else if lx > fw { lx = fw }
+    let ly = py - fy
+    if ly < 0.0f64 { ly = 0.0f64 } else if ly > fh { ly = fh }
+
+    let edges = 0u8
+    if lx < fw / 3.0f64 {
+        edges |= 1u8
+    } else if lx > fw * 2.0f64 / 3.0f64 {
+        edges |= 2u8
+    }
+    if ly < fh / 3.0f64 {
+        edges |= 4u8
+    } else if ly > fh * 2.0f64 / 3.0f64 {
+        edges |= 8u8
+    }
+    if edges != 0u8 { return edges }
+
+    let d_left = lx
+    let d_right = fw - lx
+    let d_top = ly
+    let d_bot = fh - ly
+    let best_d = d_left
+    let best_e = 1u8
+    if d_right < best_d { best_d = d_right; best_e = 2u8 }
+    if d_top < best_d { best_d = d_top; best_e = 4u8 }
+    if d_bot < best_d { best_e = 8u8 }
+    best_e
+}
+
+/// 8-way angular snapping (`0=right, 1=topRight, 2=top, 3=topLeft,
+/// 4=left, 5=bottomLeft, 6=bottom, 7=bottomRight, 255=none`).
+@export("vcore_gesture_directional_action")
+pub fn gesture_directional_action(ox: f64, oy: f64, px: f64, py: f64, min_dist: f64) -> u8 {
+    let dx = px - ox
+    let dy = py - oy
+    if (dx * dx + dy * dy).sqrt() < min_dist { return 255u8 }
+    let degrees = dy.atan2(dx) * 180.0f64 / 3.14159265358979323846f64
+    if degrees < 0.0f64 { degrees += 360.0f64 }
+    if degrees >= 337.5f64 || degrees < 22.5f64 { return 0u8 }
+    if degrees < 67.5f64 { return 1u8 }
+    if degrees < 112.5f64 { return 2u8 }
+    if degrees < 157.5f64 { return 3u8 }
+    if degrees < 202.5f64 { return 4u8 }
+    if degrees < 247.5f64 { return 5u8 }
+    if degrees < 292.5f64 { return 6u8 }
+    7u8
+}
+
+/// Computes `ScrollWheelSupport.zoomDelta(point:fixed:line:)`.
+/// Writes delta into `out_val[0]`; returns 1 if non-zero, 0 otherwise.
+@export("vcore_scroll_zoom_delta")
+pub fn scroll_zoom_delta(point: f64, fixed: f64, line: i64, mut out_val: [f64]) -> u8 {
+    if out_val.len() < 1u64 { return 0u8 }
+    if point != 0.0f64 {
+        out_val[0] = point
+        return 1u8
+    }
+    if fixed != 0.0f64 {
+        out_val[0] = fixed
+        return 1u8
+    }
+    if line != 0i64 {
+        out_val[0] = line.to_f64()
+        return 1u8
+    }
+    0u8
+}
+
+/// Bitmask: bit 0 = invert vertical, bit 1 = invert horizontal.
+@export("vcore_scroll_inversion_plan")
+pub fn scroll_inversion_plan(
+    has_v: u8,
+    has_h: u8,
+    shift_redirects_v: u8,
+    inv_v: u8,
+    inv_h: u8,
+) -> u8 {
+    let redirected = shift_redirects_v != 0u8 && has_v != 0u8 && has_h == 0u8
+    let v = has_v != 0u8 && (if redirected { inv_h != 0u8 } else { inv_v != 0u8 })
+    let h = has_h != 0u8 && inv_h != 0u8
+    (if v { 1u8 } else { 0u8 }) | (if h { 2u8 } else { 0u8 })
+}
+
+test "gesture custody, resize edges, directional snap, scroll helpers" {
+    assert gesture_decide(0u8, 0u8, 0u8, 1u8) == 1u8
+    assert gesture_decide(1u8, 1u8, 1u8, 1u8) == 3u8
+    assert gesture_decide(1u8, 2u8, 1u8, 0u8) == 6u8
+    assert gesture_decide(1u8, 4u8, 0u8, 0u8) == 8u8
+    assert gesture_decide(2u8, 2u8, 1u8, 0u8) == 5u8
+
+    assert gesture_resize_edges(5.0f64, 5.0f64, 0.0f64, 0.0f64, 300.0f64, 300.0f64) == 5u8
+    assert gesture_resize_edges(160.0f64, 150.0f64, 0.0f64, 0.0f64, 300.0f64, 300.0f64) == 2u8
+
+    assert gesture_directional_action(0.0f64, 0.0f64, 10.0f64, 0.0f64, 28.0f64) == 255u8
+    assert gesture_directional_action(0.0f64, 0.0f64, 50.0f64, 0.0f64, 28.0f64) == 0u8
+    assert gesture_directional_action(0.0f64, 0.0f64, 0.0f64, 50.0f64, 28.0f64) == 2u8
+
+    let z = [0.0f64]
+    assert scroll_zoom_delta(0.0f64, 1.5f64, 2i64, mut z) == 1u8 && is_finite_sg2(z[0]) && z[0] == 1.5f64
+    assert scroll_inversion_plan(1u8, 0u8, 1u8, 0u8, 1u8) == 1u8
+}

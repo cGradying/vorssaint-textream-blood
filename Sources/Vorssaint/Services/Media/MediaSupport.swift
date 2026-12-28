@@ -6,6 +6,7 @@ import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+import VorssaintRustCore
 
 enum MediaTool: String, CaseIterable, Identifiable {
     case videoCompressor, gifMaker, imageCompressor, textExtractor
@@ -535,30 +536,23 @@ enum MediaSupport {
                               frameRate: Double,
                               hasAudio: Bool,
                               scale: Double = 1) -> MediaVideoSizePlan? {
-        guard targetBytes > 0,
-              duration.isFinite, duration > 0,
-              sourceSize.width.isFinite, sourceSize.height.isFinite,
-              sourceSize.width > 0, sourceSize.height > 0,
-              scale.isFinite, scale > 0
-        else { return nil }
-
-        let fps = sanitizedFPS(frameRate, fallback: 30, maxFPS: 60)
-        let audio = hasAudio ? targetAudioBitRate(targetBytes: targetBytes, duration: duration) : 0
-        let budget = Int((Double(targetBytes) * 8 * targetSizeHeadroom / duration).rounded(.down)) - audio
-        let video = Int(Double(budget) * Swift.min(1, scale))
-        guard video >= minimumTargetVideoBitRate else { return nil }
-
-        let affordablePixels = Double(video) / (fps * targetBitsPerPixel)
-        let sourcePixels = Double(sourceSize.width) * Double(sourceSize.height)
-        let longestEdge = Double(Swift.max(sourceSize.width, sourceSize.height))
-        let ratio = Swift.min(1, (affordablePixels / sourcePixels).squareRoot())
-        // A tiny frame is worse than a soft one, so scaling stops at 480 on the
-        // long edge even when the budget would buy less.
-        let floorRatio = Swift.min(1, 480 / longestEdge)
-        let maxDimension = Int((longestEdge * Swift.max(ratio, floorRatio)).rounded())
-        return MediaVideoSizePlan(size: scaledEvenSize(source: sourceSize, maxDimension: maxDimension),
-                                  videoBitRate: video,
-                                  audioBitRate: audio)
+        var size: (Double, Double) = (0, 0)
+        var rates: (Int64, Int64) = (0, 0)
+        let ok = withUnsafeMutableBytes(of: &size) { sp in
+            withUnsafeMutableBytes(of: &rates) { rp in
+                vrs_media_video_size_plan(
+                    targetBytes, duration,
+                    Double(sourceSize.width), Double(sourceSize.height),
+                    frameRate, hasAudio ? 1 : 0, scale,
+                    sp.baseAddress!.assumingMemoryBound(to: Double.self),
+                    rp.baseAddress!.assumingMemoryBound(to: Int64.self)
+                )
+            }
+        }
+        guard ok != 0 else { return nil }
+        return MediaVideoSizePlan(size: CGSize(width: size.0, height: size.1),
+                                  videoBitRate: Int(rates.0),
+                                  audioBitRate: Int(rates.1))
     }
 
     static func targetAudioBitRate(targetBytes: Int64, duration: Double) -> Int {
@@ -582,9 +576,7 @@ enum MediaSupport {
     /// the highest one the frame ceiling allows and the measured passes take it
     /// down from there.
     static func targetGIFStartFPS(duration: Double, preferred: Double = 15) -> Double {
-        guard duration.isFinite, duration > 0 else { return preferred }
-        let fitting = (Double(maximumGIFFrames) / duration).rounded(.down)
-        return Swift.max(minimumTargetGIFFPS, Swift.min(preferred, fitting))
+        vrs_media_gif_start_fps(duration, preferred)
     }
 
     static func targetGIFStartWidth(sourceWidth: CGFloat) -> Int {
@@ -598,16 +590,11 @@ enum MediaSupport {
     /// survives a lower rate better than detail survives a smaller frame.
     static func gifSizePlan(width: Int, fps: Double,
                             actualBytes: Int64, targetBytes: Int64) -> MediaGIFSizePlan? {
-        guard actualBytes > 0, targetBytes > 0, actualBytes > targetBytes else { return nil }
-        let currentWidth = Swift.max(1, width)
-        let currentFPS = sanitizedFPS(fps, fallback: 12, maxFPS: 30)
-        let ratio = Swift.min(0.9, Double(targetBytes) * targetSizeHeadroom / Double(actualBytes))
-        let nextFPS = Swift.max(minimumTargetGIFFPS, (currentFPS * ratio).rounded())
-        let remaining = Swift.min(1, ratio / (nextFPS / currentFPS))
-        let nextWidth = Swift.max(minimumTargetGIFWidth,
-                                  Int((Double(currentWidth) * remaining.squareRoot()).rounded()))
-        guard nextWidth < currentWidth || nextFPS < currentFPS else { return nil }
-        return MediaGIFSizePlan(width: nextWidth, fps: nextFPS)
+        var nextWidth: Int64 = 0
+        var nextFPS: Double = 0
+        let ok = vrs_media_gif_size_plan(Int64(width), fps, actualBytes, targetBytes, &nextWidth, &nextFPS)
+        guard ok != 0 else { return nil }
+        return MediaGIFSizePlan(width: Int(nextWidth), fps: nextFPS)
     }
 
     static func imageDecodeMaxPixel(sourceSize: CGSize,

@@ -76,24 +76,41 @@ extension RecorderComposer {
         let frames = max(1, Int((outputDuration * Double(max(1, frameRate))).rounded()))
         let step = 1.0 / Double(max(1, frameRate))
 
-        let sourceRaw = RecorderMotion.resampled(track.samples,
-                                                 frameRate: frameRate,
-                                                 duration: duration)
-        var sourcePositions = sourceRaw
-        if showsPointer {
-            var smoothed = RecorderMotion.smoothedPath(sourceRaw,
-                                                       smoothing: document.resolvedSmoothing,
-                                                       frameRate: frameRate)
-            smoothed = RecorderMotion.anchored(smoothed,
-                                               raw: sourceRaw,
-                                               clicks: track.clicks,
-                                               frameRate: frameRate)
-            // Shaking the mouse to find the pointer is a gesture, not noise.
-            for index in smoothed.indices
-            where RecorderMotion.isShaking(sourceRaw, around: index, frameRate: frameRate) {
-                smoothed[index] = sourceRaw[index]
+        let hybridTimeline = RecorderMotion.solveTimeline(
+            samples: track.samples,
+            clicks: track.clicks,
+            smoothing: document.resolvedSmoothing,
+            frameRate: frameRate,
+            duration: duration,
+            showsPointer: showsPointer
+        )
+        let sourcePositions: [CGPoint]
+        let sourceOpacityCache: [Double]?
+        if let hybridTimeline {
+            sourcePositions = showsPointer ? hybridTimeline.positions : hybridTimeline.raw
+            sourceOpacityCache = showsPointer ? hybridTimeline.opacity : nil
+        } else {
+            let sourceRaw = RecorderMotion.resampled(track.samples,
+                                                     frameRate: frameRate,
+                                                     duration: duration)
+            var resolved = sourceRaw
+            if showsPointer {
+                var smoothed = RecorderMotion.smoothedPath(sourceRaw,
+                                                           smoothing: document.resolvedSmoothing,
+                                                           frameRate: frameRate)
+                smoothed = RecorderMotion.anchored(smoothed,
+                                                   raw: sourceRaw,
+                                                   clicks: track.clicks,
+                                                   frameRate: frameRate)
+                // Shaking the mouse to find the pointer is a gesture, not noise.
+                for index in smoothed.indices
+                where RecorderMotion.isShaking(sourceRaw, around: index, frameRate: frameRate) {
+                    smoothed[index] = sourceRaw[index]
+                }
+                resolved = smoothed
             }
-            sourcePositions = smoothed
+            sourcePositions = resolved
+            sourceOpacityCache = nil
         }
         let sourceShapes = RecorderMotion.resampledShapes(track.samples,
                                                           frameRate: frameRate,
@@ -170,8 +187,8 @@ extension RecorderComposer {
 
         var pointerOpacity = [Double](repeating: 1, count: frames)
         if showsPointer {
-            let sourceOpacity = RecorderMotion.pointerOpacity(sourcePositions,
-                                                              frameRate: frameRate)
+            let sourceOpacity = sourceOpacityCache
+                ?? RecorderMotion.pointerOpacity(sourcePositions, frameRate: frameRate)
             for index in 0..<frames {
                 let source = sourceIndex(sourceTimes[index])
                 pointerOpacity[index] = sourceOpacity.indices.contains(source)

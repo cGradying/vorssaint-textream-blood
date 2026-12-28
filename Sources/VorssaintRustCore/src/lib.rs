@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Vorssaint
 
 //! Native Rust core for Vorssaint (`libvorssaint_rust_core.a`, `vrs_*` C ABI).
-//! Complementary to `Sources/VorssaintBloodCore/`; zero external crates.
+//! Complementary to and called by `Sources/VorssaintBloodCore/`; zero external crates.
 
 pub mod agent_summary;
 pub mod app_updates;
@@ -12,4 +12,5 @@ pub mod expr_eval;
 pub mod keyboard_debounce;
 pub mod peripheral_battery;
 pub mod recorder_motion;
+pub mod scroll_media;
 pub mod window_layout;

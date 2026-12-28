@@ -4,9 +4,10 @@ Pure-logic hot-path kernels written in [Blood `v0.0.25`](https://github.com/anom
 
 ## Architecture
 
-- **18 logic modules + `package.blood`** (`4,602` LOC)
-- **64 `@export("vcore_*")` C-ABI entry points**
-- **28 Swift integration sites** — every call site checks `vcore_last_trap_code() == 0` and falls back to the original Swift implementation on traps, non-ASCII text, multi-scalar graphemes (e.g. ZWJ emoji, NFD combining sequences), buffer truncation, or edge-case Unicode ordering.
+- **20 logic modules + `package.blood`** (`5,212` LOC)
+- **74 `@export("vcore_*")` C-ABI entry points** (`79` `T _vcore_*` symbols including 5 runtime hooks)
+- **Hybrid Blood ↔ Rust cross-language FFI**: `recorder_timeline.blood` declares `extern service RustMotion` and directly invokes Rust's `_vrs_motion_resample_points`, `_vrs_motion_filtfilt`, and `_vrs_motion_anchor_batch` inside `vcore_motion_solve_timeline` (resolved at final link time against `libvorssaint_rust_core.a`).
+- **31+ Swift integration sites** — every call site checks `vcore_last_trap_code() == 0` and falls back to the original Swift implementation on traps, non-ASCII text, multi-scalar graphemes (e.g. ZWJ emoji, NFD combining sequences), buffer truncation, or edge-case Unicode ordering.
 - **No external dependencies or dynamic runtime** — built statically with `--release --emit staticlib --opt 3 --rt-prefix vcore`.
 
 ## Modules
@@ -31,6 +32,8 @@ Pure-logic hot-path kernels written in [Blood `v0.0.25`](https://github.com/anom
 | `system_gates.blood` | `vcore_battery_remaining_seconds`, `vcore_battery_formatted_parts`, `vcore_sustained_alert_step`, `vcore_notch_artwork_tint`, `vcore_url_escape_unreserved` | `BatteryTimeSupport.swift`, `SustainedAlertGate.swift`, `NotchMusicSupport.swift`, `CommandBarLinks.swift` |
 | `image_ops.blood` | `vcore_img_has_transparency_rgba32`, `vcore_img_alpha_bbox`, `vcore_img_alpha_sum`, `vcore_img_erase_blend_rgba` *(plus unwired `vcore_img_scramble_rgba`, `vcore_scroll_*`)* | `ScreenshotImageFile.swift`, `ScreenshotScrollingCapture.swift`, `ScreenshotRenderer.swift`, `ScreenshotSupport.swift` |
 | `heavy_data.blood` | `vcore_fnv1a_update`, `vcore_cleaner_looks_like_bundle_id`, `vcore_cleaner_is_team_id`, `vcore_cleaner_is_protected_bundle_id`, `vcore_cleaner_contains_uuid`, `vcore_cleaner_is_owned_batch`, `vcore_cleaner_shares_vendor_batch` | `AgentUsageArchive.swift`, `CleanerSupport.swift` |
+| `recorder_timeline.blood` | `vcore_motion_solve_timeline` *(hybrid Blood → Rust)*, `vcore_motion_pointer_opacity`, `vcore_motion_focus_clusters`, `vcore_recorder_snapped_rect` *(plus unwired benchmarked `vcore_motion_spring_path`)* | `RecorderMotion.swift`, `RecorderComposerPlan.swift`, `RecorderSupport.swift` |
+| `scroll_gesture.blood` | `vcore_gesture_decide`, `vcore_gesture_resize_edges`, `vcore_gesture_directional_action`, `vcore_scroll_zoom_delta`, `vcore_scroll_inversion_plan` | `WindowGestureSupport.swift`, `ScrollWheelSupport.swift` |
 
 ## Build & Verify
 

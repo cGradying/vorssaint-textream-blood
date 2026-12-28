@@ -3,6 +3,7 @@
 
 import CoreGraphics
 import Foundation
+import VorssaintBloodCore
 import VorssaintRustCore
 
 /// The maths behind the two effects that make a recording read as produced:
@@ -189,11 +190,13 @@ enum RecorderMotion {
     /// middle of it.
     static func filtfilt(_ values: [Double], alpha: Double) -> [Double] {
         guard values.count > 1, alpha > 0, alpha < 1 else { return values }
-        var out = [Double](repeating: 0, count: values.count)
-        let ok = values.withUnsafeBufferPointer { vp in
-            out.withUnsafeMutableBufferPointer { op in
-                vrs_motion_filtfilt(vp.baseAddress, values.count, alpha, op.baseAddress)
+        let n = values.count
+        var ok: UInt8 = 0
+        let out = Array<Double>(unsafeUninitializedCapacity: n) { buf, initCount in
+            ok = values.withUnsafeBufferPointer { vp in
+                vrs_motion_filtfilt(vp.baseAddress, n, alpha, buf.baseAddress)
             }
+            initCount = ok != 0 ? n : 0
         }
         if ok != 0 { return out }
         let padding = min(values.count, max(1, Int((3 / alpha).rounded())))
@@ -329,15 +332,101 @@ enum RecorderMotion {
     static let shakeDistance: Double = 0.015
     static let shakeReversals = 3
 
-    static func isShaking(_ points: [CGPoint], around index: Int, frameRate: Int) -> Bool {
-        guard points.count >= 4 else { return false }
-        let xs = points.map { Double($0.x) }
-        let ys = points.map { Double($0.y) }
-        return xs.withUnsafeBufferPointer { xp in
-            ys.withUnsafeBufferPointer { yp in
-                vrs_motion_is_shaking(xp.baseAddress, yp.baseAddress, points.count, Int64(index), Int64(frameRate)) != 0
+    struct SolvedTimeline {
+        var raw: [CGPoint]
+        var positions: [CGPoint]
+        var opacity: [Double]
+    }
+
+    /// Blood <-> Rust hybrid single-crossing timeline solver:
+    /// Rust handles resampling, zero-phase `filtfilt`, and click anchoring;
+    /// Blood orchestrates inside one crossing and runs O(N) shake restoration
+    /// plus the two-pass idle pointer-opacity curve.
+    static func solveTimeline(samples: [Sample],
+                              clicks: [Click],
+                              smoothing: Smoothing,
+                              frameRate: Int,
+                              duration: Double,
+                              showsPointer: Bool) -> SolvedTimeline? {
+        guard duration.isFinite, duration >= 0, samples.count >= 2 else { return nil }
+        let count = max(1, Int((duration * Double(max(1, frameRate))).rounded()))
+        guard count <= 1_000_000 else { return nil }
+        let times = samples.map(\.time)
+        let xs = samples.map { Double($0.point.x) }
+        let ys = samples.map { Double($0.point.y) }
+        let clickTimes = clicks.map(\.time)
+        let clickDowns: [UInt8] = clicks.map { $0.isDown ? 1 : 0 }
+        let applySmoothing: UInt8 = (showsPointer && smoothing != .off) ? 1 : 0
+        let dt = 1.0 / Double(max(1, frameRate))
+        let alpha = applySmoothing != 0 ? onePoleAlpha(cutoff: smoothing.cutoff * filtfiltWidening, dt: dt) : 1
+
+        var ok: UInt8 = 0
+        var rawXs = Array<Double>(unsafeUninitializedCapacity: count) { _, c in c = count }
+        var rawYs = Array<Double>(unsafeUninitializedCapacity: count) { _, c in c = count }
+        var posXs = Array<Double>(unsafeUninitializedCapacity: count) { _, c in c = count }
+        var posYs = Array<Double>(unsafeUninitializedCapacity: count) { _, c in c = count }
+        let opacity = Array<Double>(unsafeUninitializedCapacity: count) { opBuf, opInit in
+            ok = times.withUnsafeBufferPointer { tp in
+                xs.withUnsafeBufferPointer { xp in
+                    ys.withUnsafeBufferPointer { yp in
+                        clickTimes.withUnsafeBufferPointer { ctp in
+                            clickDowns.withUnsafeBufferPointer { cdp in
+                                rawXs.withUnsafeMutableBufferPointer { rxp in
+                                    rawYs.withUnsafeMutableBufferPointer { ryp in
+                                        posXs.withUnsafeMutableBufferPointer { pxp in
+                                            posYs.withUnsafeMutableBufferPointer { pyp in
+                                                vcore_motion_solve_timeline(
+                                                    tp.baseAddress, times.count,
+                                                    xp.baseAddress, xs.count,
+                                                    yp.baseAddress, ys.count,
+                                                    ctp.baseAddress, clickTimes.count,
+                                                    cdp.baseAddress, clickDowns.count,
+                                                    Int64(frameRate), duration, alpha, applySmoothing,
+                                                    rxp.baseAddress, count,
+                                                    ryp.baseAddress, count,
+                                                    pxp.baseAddress, count,
+                                                    pyp.baseAddress, count,
+                                                    opBuf.baseAddress, count
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
+            opInit = (vcore_last_trap_code() == 0 && ok != 0) ? count : 0
         }
+        guard vcore_last_trap_code() == 0, ok != 0, opacity.count == count else { return nil }
+        let raw = (0..<count).map { CGPoint(x: rawXs[$0], y: rawYs[$0]) }
+        let positions = applySmoothing != 0
+            ? (0..<count).map { CGPoint(x: posXs[$0], y: posYs[$0]) }
+            : raw
+        return SolvedTimeline(raw: raw, positions: positions, opacity: opacity)
+    }
+
+    static func isShaking(_ points: [CGPoint], around index: Int, frameRate: Int) -> Bool {
+        let span = max(2, Int((shakeWindow * Double(max(1, frameRate))).rounded()))
+        let lower = max(0, index - span / 2)
+        let upper = min(points.count - 1, index + span / 2)
+        guard upper - lower >= 3 else { return false }
+
+        var travel: Double = 0
+        var reversals = 0
+        var previousSign: Int = 0
+        for i in (lower + 1)...upper {
+            let dx = Double(points[i].x - points[i - 1].x)
+            let dy = Double(points[i].y - points[i - 1].y)
+            travel += (dx * dx + dy * dy).squareRoot()
+            let sign = dx > 0 ? 1 : (dx < 0 ? -1 : 0)
+            if sign != 0, previousSign != 0, sign != previousSign {
+                reversals += 1
+            }
+            if sign != 0 { previousSign = sign }
+        }
+        return travel > shakeDistance * 4 && reversals >= shakeReversals
     }
 
     // MARK: - Easing
@@ -490,6 +579,32 @@ enum RecorderMotion {
                               frameRate: Int,
                               zoom: Double) -> [FocusCluster] {
         guard !points.isEmpty else { return [] }
+        let n = points.count
+        let xs = points.map { Double($0.x) }
+        let ys = points.map { Double($0.y) }
+        var outTimes = Array<Double>(unsafeUninitializedCapacity: n) { _, c in c = n }
+        var outCx = Array<Double>(unsafeUninitializedCapacity: n) { _, c in c = n }
+        var outCy = Array<Double>(unsafeUninitializedCapacity: n) { _, c in c = n }
+        let written = xs.withUnsafeBufferPointer { xp in
+            ys.withUnsafeBufferPointer { yp in
+                outTimes.withUnsafeMutableBufferPointer { otp in
+                    outCx.withUnsafeMutableBufferPointer { oxp in
+                        outCy.withUnsafeMutableBufferPointer { oyp in
+                            vcore_motion_focus_clusters(
+                                xp.baseAddress, n, yp.baseAddress, n,
+                                Int64(frameRate), zoom,
+                                otp.baseAddress, n, oxp.baseAddress, n, oyp.baseAddress, n
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if vcore_last_trap_code() == 0, written > 0, written <= UInt64(n) {
+            return (0..<Int(written)).map {
+                FocusCluster(time: outTimes[$0], center: CGPoint(x: outCx[$0], y: outCy[$0]))
+            }
+        }
         let step = 1.0 / Double(max(1, frameRate))
         let maxWidth = clusterWidthFraction / max(1, zoom)
         let maxHeight = clusterHeightFraction / max(1, zoom)
