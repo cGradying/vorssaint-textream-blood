@@ -221,7 +221,7 @@ class TeleprompterSpeechRecognizer {
         // Check microphone permission first
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .denied, .restricted:
-            failListening("Microphone access denied. Open System Settings → Privacy & Security → Microphone to allow Vorssaint.")
+            failListening("Microphone access denied. Open System Settings → Privacy & Security → Microphone to allow AlloyBar.")
             openMicrophoneSettings()
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
@@ -232,7 +232,7 @@ class TeleprompterSpeechRecognizer {
                     if granted {
                         self.beginAfterMicrophoneAccess(for: generation)
                     } else {
-                        self.failListening("Microphone access denied. Open System Settings → Privacy & Security → Microphone to allow Vorssaint.")
+                        self.failListening("Microphone access denied. Open System Settings → Privacy & Security → Microphone to allow AlloyBar.")
                     }
                 }
             }
@@ -262,7 +262,7 @@ class TeleprompterSpeechRecognizer {
                 case .authorized:
                     self.beginRecognition()
                 default:
-                    self.failListening("Speech recognition not authorized. Open System Settings → Privacy & Security → Speech Recognition to allow Vorssaint.")
+                    self.failListening("Speech recognition not authorized. Open System Settings → Privacy & Security → Speech Recognition to allow AlloyBar.")
                     self.openSpeechRecognitionSettings()
                 }
             }

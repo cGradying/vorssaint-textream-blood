@@ -166,7 +166,7 @@ enum FinderNewFileTemplateStore {
 /// A teardown invalidates queued work even if the feature is resumed later.
 /// The lock protects admission only; never hold it over disk I/O.
 final class FinderNewFileIO {
-    private let queue = DispatchQueue(label: "com.vorssaint.finder-new-file.io", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.cgradying.alloybar.finder-new-file.io", qos: .userInitiated)
     private let lock = NSLock()
     private let pending = DispatchGroup()
     private var generation: UUID? = UUID()

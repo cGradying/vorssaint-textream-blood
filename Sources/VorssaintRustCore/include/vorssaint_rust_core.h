@@ -67,6 +67,60 @@ double vrs_media_gif_start_fps(double duration, double preferred);
 double vrs_scroll_discrete_ticks(int64_t line, double fixed_point, int64_t point);
 double vrs_scroll_linear_lines(double ticks, int64_t lines_per_notch);
 
+/* Zero-allocation JSONL log scanners (Antigravity & Claude Code) */
+typedef struct {
+    double created_at;
+    uint64_t input_tokens;
+    uint64_t cache_read_tokens;
+    uint64_t output_tokens;
+    uint64_t step_index;
+    size_t model_off;
+    size_t model_len;
+    uint8_t has_created_at;
+    uint8_t has_step_index;
+    uint8_t has_tool_calls;
+    uint8_t status_failed;
+    uint8_t _pad[4];
+} VrsAgLine;
+
+typedef struct {
+    double timestamp;
+    uint64_t input_tokens;
+    uint64_t cache_write_tokens;
+    uint64_t cache_read_tokens;
+    uint64_t output_tokens;
+    uint64_t thinking_tokens;
+    uint64_t long_cache_write_tokens;
+    uint64_t web_search_requests;
+    size_t session_off;
+    size_t session_len;
+    size_t cwd_off;
+    size_t cwd_len;
+    size_t request_off;
+    size_t request_len;
+    size_t msg_id_off;
+    size_t msg_id_len;
+    size_t model_off;
+    size_t model_len;
+    uint8_t has_timestamp;
+    uint8_t is_sidechain;
+    uint8_t is_api_error;
+    uint8_t has_usage;
+    uint8_t speed_fast;
+    uint8_t geo_us;
+    uint8_t stop_kind;
+    uint8_t stop_present;
+    uint8_t bash_id_count;
+    uint8_t _pad[5];
+    size_t bash_id_offs[16];
+    size_t bash_id_lens[16];
+} VrsClaudeLine;
+
+int32_t vrs_parse_iso8601(const uint8_t *ptr, size_t len, double *out_epoch);
+int32_t vrs_ag_scan_line(const uint8_t *ptr, size_t len, VrsAgLine *out);
+uint8_t vrs_claude_classify_line(const uint8_t *ptr, size_t len);
+int32_t vrs_claude_extract_assistant(const uint8_t *ptr, size_t len, VrsClaudeLine *out);
+
 #ifdef __cplusplus
 }
 #endif

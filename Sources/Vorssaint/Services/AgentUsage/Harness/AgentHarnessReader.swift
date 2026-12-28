@@ -10,6 +10,8 @@ protocol AgentHarnessReader {
     var provider: AgentProvider { get }
     /// What one log line says, reduced to the facts the island keeps.
     func parse(_ line: Data, state: inout AgentLogState, now: Date) -> [AgentLogEntry]
+    /// Zero-copy entry point used when scanning multi-GB chunk buffers directly.
+    func parseRaw(_ base: UnsafePointer<UInt8>, count: Int, state: inout AgentLogState, now: Date) -> [AgentLogEntry]
     /// True when a log's first reading goes through `readCopilotHistory`,
     /// which passes on only Copilot's event lines; only Copilot sets it.
     var readsFullHistoryFirst: Bool { get }
@@ -17,6 +19,9 @@ protocol AgentHarnessReader {
 
 extension AgentHarnessReader {
     var readsFullHistoryFirst: Bool { false }
+    func parseRaw(_ base: UnsafePointer<UInt8>, count: Int, state: inout AgentLogState, now: Date) -> [AgentLogEntry] {
+        parse(Data(bytes: base, count: count), state: &state, now: now)
+    }
 }
 
 extension AgentProvider {

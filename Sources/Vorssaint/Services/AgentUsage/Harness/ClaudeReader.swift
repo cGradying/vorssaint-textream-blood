@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Vorssaint
 
 import Foundation
+import VorssaintRustCore
 
 /// Reads Claude Code session logs. A prompt opens a turn, a reply keeps it
 /// going and records its usage, and an interruption, a local command's
@@ -10,12 +11,47 @@ struct ClaudeReader: AgentHarnessReader {
     var provider: AgentProvider { .claude }
 
     func parse(_ line: Data, state: inout AgentLogState, now: Date) -> [AgentLogEntry] {
-        if AgentLogParser.contains(line, #""type":"assistant""#) { return claudeAssistant(line, state: &state, now: now) }
-        guard AgentLogParser.contains(line, #""type":"user""#) else { return [] }
+        line.withUnsafeBytes { raw in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return [] }
+            return parseBytes(base, count: raw.count, backingLine: line, state: &state, now: now)
+        }
+    }
+
+    func parseRaw(_ base: UnsafePointer<UInt8>, count: Int, state: inout AgentLogState, now: Date) -> [AgentLogEntry] {
+        parseBytes(base, count: count, backingLine: nil, state: &state, now: now)
+    }
+
+    private func parseBytes(_ base: UnsafePointer<UInt8>, count: Int, backingLine: Data?,
+                            state: inout AgentLogState, now: Date) -> [AgentLogEntry] {
+        // Single-pass Rust classifier replaces 5+ full-line substring scans across multi-GB logs.
+        let flags = vrs_claude_classify_line(base, count)
+        if (flags & (1 << 0)) != 0 {
+            var extracted = VrsClaudeLine()
+            let status = vrs_claude_extract_assistant(base, count, &extracted)
+            if status == 1 {
+                return applyExtractedAssistant(base, extracted, state: &state, now: now)
+            }
+            if status == 0 && (flags & (1 << 1)) == 0 {
+                return []
+            }
+            return claudeAssistant(backingLine ?? Data(bytes: base, count: count), state: &state, now: now)
+        }
+        guard (flags & (1 << 1)) != 0 else { return [] }
+        // Fast skip: user tool-output lines inside an open turn with no running Bash tracking
+        // and no turn-ending/command markers never need Data copying or JSONSerialization.
+        if (flags & ((1 << 3) | (1 << 4) | (1 << 5))) == 0 {
+            if state.turnOpen && state.runningCommands.isEmpty {
+                return [.turnActive(nil)]
+            }
+            if !state.turnOpen && (flags & (1 << 2)) != 0 {
+                return []
+            }
+        }
+        let line = backingLine ?? Data(bytes: base, count: count)
         // A local command prints its output without asking the model anything.
         // An output that arrives while a turn is open closes it again. Only
         // the person's own text counts: a tool result can quote the same words.
-        if AgentLogParser.contains(line, "[Request interrupted by user") || AgentLogParser.contains(line, "<local-command-std"),
+        if (flags & (1 << 3)) != 0,
            let json = AgentLogParser.object(line), json["type"] as? String == "user", endsTurn(json) {
             guard json["isSidechain"] as? Bool != true else { return [] }
             let open = state.turnOpen
@@ -24,7 +60,7 @@ struct ClaudeReader: AgentHarnessReader {
         }
         // A tool that ends the turn, like the structured output a scripted
         // session returns, gets no reply after its result: the session is done.
-        if AgentLogParser.contains(line, #""toolEndsTurn":true"#), let json = AgentLogParser.object(line), json["type"] as? String == "user",
+        if (flags & (1 << 4)) != 0, let json = AgentLogParser.object(line), json["type"] as? String == "user",
            json["toolEndsTurn"] as? Bool == true, json["isSidechain"] as? Bool != true {
             let open = state.turnOpen
             state.turnOpen = false
@@ -32,7 +68,7 @@ struct ClaudeReader: AgentHarnessReader {
         }
         // /clear resets the context and may have no reply. A project command
         // uses the same tags and starts work as soon as the user invokes it.
-        if AgentLogParser.contains(line, "<command-name>"), let json = AgentLogParser.object(line),
+        if (flags & (1 << 5)) != 0, let json = AgentLogParser.object(line),
            json["type"] as? String == "user", json["isMeta"] as? Bool != true, json["isSidechain"] as? Bool != true,
            let command = messageTexts(json, singleBlock: true).compactMap(localCommand).first {
             adopt(json, into: &state)
@@ -69,13 +105,71 @@ struct ClaudeReader: AgentHarnessReader {
         }
         // A subagent's prompts and tool output never open a turn, and its
         // tool output can be large: no need to decode it to know that.
-        if AgentLogParser.contains(line, #""isSidechain":true"#) { return [] }
+        if (flags & (1 << 2)) != 0 { return [] }
         guard let json = AgentLogParser.object(line), json["type"] as? String == "user",
               json["isMeta"] as? Bool != true, json["isSidechain"] as? Bool != true else { return [] }
         adopt(json, into: &state)
         state.turnOpen = true
         state.runningCommands = []
         return [.turnBegan(AgentLogParser.timestamp(json["timestamp"]) ?? now)]
+    }
+
+    private func applyExtractedAssistant(_ base: UnsafePointer<UInt8>, _ extracted: VrsClaudeLine,
+                                         state: inout AgentLogState, now: Date) -> [AgentLogEntry] {
+        func slice(_ off: Int, _ len: Int) -> String {
+            guard len > 0 else { return "" }
+            return String(decoding: UnsafeBufferPointer(start: base + off, count: len), as: UTF8.self)
+        }
+        if extracted.session_len > 0 { state.session = AgentLogParser.native(slice(extracted.session_off, extracted.session_len)) }
+        if extracted.cwd_len > 0 { state.project = AgentLogParser.projectName(slice(extracted.cwd_off, extracted.cwd_len)) }
+        let date = extracted.has_timestamp != 0 ? Date(timeIntervalSince1970: extracted.timestamp) : now
+        var entries: [AgentLogEntry] = []
+        let model = AgentLogParser.native(slice(extracted.model_off, extracted.model_len))
+        let id = slice(extracted.msg_id_off, extracted.msg_id_len)
+        let request = slice(extracted.request_off, extracted.request_len)
+        if extracted.has_usage != 0, !model.isEmpty, !model.hasPrefix("<") {
+            state.model = model
+            var billable = AgentBillable()
+            billable.tokens = AgentTokens(
+                input: Int(clamping: extracted.input_tokens),
+                cacheWrite: Int(clamping: extracted.cache_write_tokens),
+                cacheRead: Int(clamping: extracted.cache_read_tokens),
+                output: Int(clamping: extracted.output_tokens),
+                reasoning: Int(clamping: extracted.thinking_tokens))
+            billable.longCacheWrite = Int(clamping: extracted.long_cache_write_tokens)
+            billable.serviceTier = extracted.speed_fast != 0 ? .fast : .standard
+            billable.domestic = extracted.geo_us != 0
+            billable.webSearches = Int(clamping: extracted.web_search_requests)
+            let key = id.isEmpty && request.isEmpty
+                ? "claude:\(state.session):\(date.timeIntervalSince1970)" : "claude:\(id):\(request)"
+            let priced = AgentPricing.cost(billable, model: model)
+            entries.append(.usage(key: key, record: AgentUsageRecord(
+                provider: .claude, date: date, model: model, project: state.project, session: state.session,
+                tokens: billable.tokens, cost: priced.cost, savings: priced.savings), billable: billable))
+        }
+        guard extracted.is_sidechain == 0 else { return entries }
+        if extracted.stop_kind == 1 {
+            let failed = extracted.is_api_error != 0 || model.hasPrefix("<")
+            if state.turnOpen { entries.append(.turnEnded(date, completed: !failed, duration: nil)) }
+            state.turnOpen = false
+        } else {
+            if extracted.bash_id_count > 0 {
+                withUnsafePointer(to: extracted.bash_id_offs) { offsPtr in
+                    withUnsafePointer(to: extracted.bash_id_lens) { lensPtr in
+                        offsPtr.withMemoryRebound(to: Int.self, capacity: 16) { offs in
+                            lensPtr.withMemoryRebound(to: Int.self, capacity: 16) { lens in
+                                for i in 0..<Int(extracted.bash_id_count) {
+                                    state.runningCommands.insert(slice(offs[i], lens[i]))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            entries.insert(state.turnOpen ? .turnActive(date) : .turnBegan(date), at: 0)
+            state.turnOpen = true
+        }
+        return entries
     }
 
     private func claudeAssistant(_ line: Data, state: inout AgentLogState, now: Date) -> [AgentLogEntry] {

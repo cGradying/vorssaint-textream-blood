@@ -520,7 +520,7 @@ class TeleprompterOverlayController: NSObject {
                 .idleSystemSleepDisabled,
                 .idleDisplaySleepDisabled
             ],
-            reason: "Vorssaint teleprompter reading session"
+            reason: "AlloyBar teleprompter reading session"
         )
     }
 

@@ -143,6 +143,15 @@ final class URLCleanerService: ObservableObject {
     /// Runs only on GeneralPasteboardAccess. Reading the change count, types
     /// and payload plus any rewrite is one serialized transaction.
     private static func pollPasteboard(sinceChangeCount: Int, token: PollToken) -> PollResult? {
+        enum HTMLPatterns {
+            static let headBlock = try? NSRegularExpression(
+                pattern: #"<(head|style|script|title)\b[^<>]*>[\s\S]*?(?:</\1\s*>|(?=<body\b)|\z)"#,
+                options: .caseInsensitive)
+            static let href = try? NSRegularExpression(
+                pattern: #"\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#,
+                options: .caseInsensitive)
+            static let tag = try? NSRegularExpression(pattern: "<[^<>]*>")
+        }
         let pasteboard = NSPasteboard.general
         let changeCount = pasteboard.changeCount
         guard !token.isCancelled else { return nil }
@@ -194,15 +203,12 @@ final class URLCleanerService: ObservableObject {
             // the document's own files, not the copy. One left open ends at
             // the body or the end, and a tag never spans a '<', so markup that
             // never closes is read once instead of once per '<'.
-            let shown = rawHTML.replacingOccurrences(
-                of: #"<(head|style|script|title)\b[^<>]*>[\s\S]*?(?:</\1\s*>|(?=<body\b)|\z)"#,
-                with: "", options: [.regularExpression, .caseInsensitive])
+            let shownRange = NSRange(rawHTML.startIndex..., in: rawHTML)
+            let shown = HTMLPatterns.headBlock?.stringByReplacingMatches(in: rawHTML, range: shownRange, withTemplate: "") ?? rawHTML
             // HTML permits whitespace around '=' and unquoted addresses.
             // Missing those targets would mistake a different link with
             // this address as its label for plain formatted text.
-            guard let href = try? NSRegularExpression(
-                pattern: #"\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#,
-                options: .caseInsensitive) else {
+            guard let href = HTMLPatterns.href else {
                 return PollResult(changeCount: changeCount, cleaned: nil)
             }
             let targets = href.matches(in: shown, range: NSRange(shown.startIndex..., in: shown))
@@ -212,8 +218,9 @@ final class URLCleanerService: ObservableObject {
                     }
                 }
             let html = rawHTML.lowercased()
-            let visible = shown.replacingOccurrences(of: "&amp;", with: "&")
-                .replacingOccurrences(of: "<[^<>]*>", with: "", options: .regularExpression)
+            let ampStripped = shown.replacingOccurrences(of: "&amp;", with: "&")
+            let visible = (HTMLPatterns.tag?.stringByReplacingMatches(
+                in: ampStripped, range: NSRange(ampStripped.startIndex..., in: ampStripped), withTemplate: "") ?? ampStripped)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let media = ["<img", "<video", "<audio", "<picture", "<svg", "<iframe", "<object", "<embed"]
             guard !media.contains(where: html.contains), targets.allSatisfy({ $0 == linkAddress }),

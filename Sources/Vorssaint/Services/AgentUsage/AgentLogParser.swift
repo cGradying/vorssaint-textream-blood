@@ -3,6 +3,7 @@
 
 import Darwin
 import Foundation
+import VorssaintRustCore
 
 /// What one log line says, reduced to the few facts the island keeps. Only
 /// usage counters, model names, times and folder names leave a line, besides
@@ -405,7 +406,13 @@ enum AgentTimestamp {
     private static let lock = NSLock()
 
     static func parse(_ text: String) -> Date? {
-        if let date = fast(Array(text.utf8)) { return date }
+        var epoch = 0.0
+        let fastParsed = text.utf8.withContiguousStorageIfAvailable { buf -> Date? in
+            guard let base = buf.baseAddress, vrs_parse_iso8601(base, buf.count, &epoch) == 1 else { return nil }
+            return Date(timeIntervalSince1970: epoch)
+        }
+        if let date = fastParsed ?? nil { return date }
+        if fastParsed == nil, let date = fast(Array(text.utf8)) { return date }
         return lock.withLock { fractional.date(from: text) ?? whole.date(from: text) }
     }
 

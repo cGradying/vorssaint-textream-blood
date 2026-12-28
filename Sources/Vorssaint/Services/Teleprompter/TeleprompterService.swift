@@ -34,8 +34,14 @@ final class TeleprompterService: ObservableObject {
 
     private static var storeURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let dir = appSupport.appendingPathComponent("Vorssaint", isDirectory: true)
+        let dir = appSupport.appendingPathComponent("com.cgradying.alloybar", isDirectory: true)
         return dir.appendingPathComponent("teleprompter.json")
+    }
+
+    private static var legacyStoreURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        return appSupport.appendingPathComponent("Vorssaint", isDirectory: true)
+            .appendingPathComponent("teleprompter.json")
     }
 
     private init() {
@@ -264,6 +270,11 @@ final class TeleprompterService: ObservableObject {
     private func load() {
         isLoading = true
         defer { isLoading = false }
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: Self.storeURL.path), fm.fileExists(atPath: Self.legacyStoreURL.path) {
+            try? fm.createDirectory(at: Self.storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? fm.copyItem(at: Self.legacyStoreURL, to: Self.storeURL)
+        }
         guard let data = try? Data(contentsOf: Self.storeURL),
               let stored = try? JSONDecoder().decode(TeleprompterStoredDocument.self, from: data),
               !stored.pages.isEmpty else {

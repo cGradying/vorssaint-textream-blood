@@ -39,6 +39,14 @@ enum AgentUsageReadTests {
                 line($0)
             }
         }
+        static func readAppendedRaw(_ cursor: AgentLogCursor, since horizon: Date = .distantPast,
+                                    shouldContinue: () -> Bool,
+                                    line: (UnsafePointer<UInt8>, Int) -> Void) {
+            AgentUsageProductionLogReader.readAppendedRaw(cursor, since: horizon, shouldContinue: shouldContinue) { base, count in
+                beforeLine?()
+                line(base, count)
+            }
+        }
     }
 
     enum AgentUsageArchive {

@@ -10,7 +10,7 @@ enum RecorderAudioSource: String, CaseIterable, Hashable {
     case microphone
 
     private var contentIdentifier: String {
-        "com.vorssaint.recorder.audio." + rawValue
+        "com.cgradying.alloybar.recorder.audio." + rawValue
     }
 
     var trackMetadata: [AVMetadataItem] {
@@ -64,7 +64,7 @@ enum RecorderAudioSource: String, CaseIterable, Hashable {
 /// of its frames. A file that does not say, an imported video or a take from
 /// before the rate was kept, is still read by its average.
 enum RecorderCaptureRate {
-    private static let prefix = "com.vorssaint.recorder.video.rate."
+    private static let prefix = "com.cgradying.alloybar.recorder.video.rate."
 
     static func trackMetadata(frameRate: Int) -> [AVMetadataItem] {
         let item = AVMutableMetadataItem()

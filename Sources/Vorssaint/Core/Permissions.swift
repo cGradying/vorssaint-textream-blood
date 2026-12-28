@@ -28,7 +28,7 @@ final class Permissions: ObservableObject {
     private var diskSurfaces: Set<UUID> = []
     private var watchingTrash = false
     private var diskRevision = 0
-    private let diskQueue = DispatchQueue(label: "com.vorssaint.disk-permissions", qos: .utility)
+    private let diskQueue = DispatchQueue(label: "com.cgradying.alloybar.disk-permissions", qos: .utility)
 
     /// Refreshed inside refresh() only (launch and activation); notifications
     /// have no cheap poll and the portal calls refresh() when it appears.

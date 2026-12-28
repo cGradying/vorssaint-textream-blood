@@ -299,9 +299,11 @@ enum NotchLyricsSupport {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private static let featuredRegex = try? NSRegularExpression(
+        pattern: #"[\(\[]\s*(?:feat\.?|ft\.?|featuring)\s+([^\)\]]+)[\)\]]"#, options: .caseInsensitive)
+
     private static func featuredNames(_ title: String) -> [String] {
-        let pattern = #"[\(\[]\s*(?:feat\.?|ft\.?|featuring)\s+([^\)\]]+)[\)\]]"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return [] }
+        guard let regex = featuredRegex else { return [] }
         return regex.matches(in: title, range: NSRange(title.startIndex..., in: title)).flatMap { match -> [String] in
             guard let range = Range(match.range(at: 1), in: title) else { return [] }
             return artistNames(String(title[range]))

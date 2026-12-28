@@ -27,31 +27,36 @@ enum WallpaperStore {
     // lives with the app, not in the system wallpaper store
     static var backupURL: URL {
         let fallback = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
-            .appendingPathComponent("Library/Application Support/com.vorssaint.utils",
+            .appendingPathComponent("Library/Application Support/com.cgradying.alloybar",
                                     isDirectory: true)
         let container = PrivateFileStore.containerURL ?? fallback
-        return container.appendingPathComponent("WallpaperIndex.vorssaint-bak",
+        return container.appendingPathComponent("WallpaperIndex.alloybar-bak",
                                                 isDirectory: false)
     }
 
-    // leftover from when the bak lived next to Index.plist
-    private static var legacySystemBackupURL: URL {
-        indexURL.deletingLastPathComponent()
-            .appendingPathComponent("Index.plist.vorssaint-bak", isDirectory: false)
+    // leftover from earlier builds (originally Vorssaint)
+    private static var legacyBackupURLs: [URL] {
+        [
+            backupURL.deletingLastPathComponent()
+                .appendingPathComponent("WallpaperIndex.vorssaint-bak", isDirectory: false),
+            indexURL.deletingLastPathComponent()
+                .appendingPathComponent("Index.plist.vorssaint-bak", isDirectory: false)
+        ]
     }
 
-    // move a pristine system-side bak into App Support once (older builds)
+    // move a pristine legacy bak into App Support once (older builds)
     static func migrateLegacyBackupIfNeeded() {
         let backup = backupURL
-        let legacy = legacySystemBackupURL
         guard !FileManager.default.fileExists(atPath: backup.path),
-              FileManager.default.fileExists(atPath: legacy.path)
+              let legacy = legacyBackupURLs.first(where: { FileManager.default.fileExists(atPath: $0.path) })
         else { return }
         let parent = backup.deletingLastPathComponent()
         _ = PrivateFileStore.createDirectory(at: parent)
         do {
             try FileManager.default.copyItem(at: legacy, to: backup)
-            try? FileManager.default.removeItem(at: legacy)
+            if legacy.deletingLastPathComponent() == indexURL.deletingLastPathComponent() {
+                try? FileManager.default.removeItem(at: legacy)
+            }
         } catch {
             // leave legacy in place for a later apply/migrate
         }
@@ -122,8 +127,7 @@ enum WallpaperStore {
         if FileManager.default.fileExists(atPath: backup.path) {
             try? FileManager.default.removeItem(at: backup)
         }
-        let legacy = legacySystemBackupURL
-        if FileManager.default.fileExists(atPath: legacy.path) {
+        for legacy in legacyBackupURLs where FileManager.default.fileExists(atPath: legacy.path) {
             try? FileManager.default.removeItem(at: legacy)
         }
     }

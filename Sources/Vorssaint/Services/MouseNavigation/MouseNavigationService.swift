@@ -281,7 +281,7 @@ final class MouseNavigationService: ObservableObject {
             urlHandlers: urlHandlers, documentHandlers: documentHandlers)
     }
 
-    private let menuQueue = DispatchQueue(label: "com.vorssaint.mouse-navigation.menu", qos: .userInitiated)
+    private let menuQueue = DispatchQueue(label: "com.cgradying.alloybar.mouse-navigation.menu", qos: .userInitiated)
 
     private enum MenuLookup {
         case found(AXUIElement, fallback: MouseNavigationKeys.Shortcut?)

@@ -135,6 +135,9 @@ struct AgentPriceList: Equatable {
         return downloaded
     }
 
+    private static let ultrafastDateFormatter = ISO8601DateFormatter()
+    private static let ultrafastDateLock = NSLock()
+
     private static func models(_ value: Any?, prefix: String?, tiered: [[String: Any]] = []) -> [Model]? {
         guard let regular = value as? [[String: Any]], (1...maximumModels).contains(regular.count + tiered.count) else { return nil }
         var result: [Model] = []
@@ -159,12 +162,15 @@ struct AgentPriceList: Equatable {
             }
             var ultrafast: AgentUltrafastPrice?
             if let value = entry["ultrafast"] {
-                let timestamp = ISO8601DateFormatter()
                 guard index >= regular.count, let schedule = value as? [String: Any],
                       let promo = number(schedule["promotionalMultiplier"], in: 1...10),
                       let list = number(schedule["listMultiplier"], in: 1...10),
                       let start = schedule["listStartsAt"] as? String,
-                      let date = timestamp.date(from: start), timestamp.string(from: date) == start else { return nil }
+                      let date = Self.ultrafastDateLock.withLock({
+                          guard let parsed = Self.ultrafastDateFormatter.date(from: start),
+                                Self.ultrafastDateFormatter.string(from: parsed) == start else { return nil as Date? }
+                          return parsed
+                      }) else { return nil }
                 ultrafast = AgentUltrafastPrice(promotionalMultiplier: promo, listMultiplier: list, listStartsAt: date)
             }
             var long: AgentLongContext?

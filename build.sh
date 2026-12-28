@@ -61,7 +61,7 @@ FAN_HELPER_ID="$APP_BUNDLE_ID.fan-control"
 # Now Playing is read through /usr/bin/perl loading this library; see
 # Sources/NowPlayingAdapter. Staged under Contents/Frameworks, signed on its own.
 NOW_PLAYING_ADAPTER_ID="$APP_BUNDLE_ID.now-playing"
-NOW_PLAYING_ADAPTER="libVorssaintNowPlaying.dylib"
+NOW_PLAYING_ADAPTER="libAlloyBarNowPlaying.dylib"
 TARGET="arm64-apple-macosx14.0"
 ENTITLEMENTS="Resources/Vorssaint.entitlements"
 LEGACY_IDENTITY="Vorssaint Utils Signing"
@@ -154,7 +154,7 @@ write_swift_output_file_map() {
 }
 
 sign_finder_new_file_extension() {
-    local extension="$1/Contents/PlugIns/VorssaintFinderNewFile.appex"
+    local extension="$1/Contents/PlugIns/AlloyBarFinderNewFile.appex"
     local identity="$2"
     [[ -d "$extension" ]] || return 0
     local options=(--force --strip-disallowed-xattrs
@@ -763,7 +763,7 @@ swiftc -O -parse-as-library -application-extension -emit-executable \
     Sources/Vorssaint/Core/FinderNewFileSupport.swift \
     Sources/Vorssaint/Core/FinderNewFileStrings.swift \
     -framework AppKit -framework FinderSync -Xlinker -e -Xlinker _NSExtensionMain \
-    -o build/VorssaintFinderNewFile
+    -o build/AlloyBarFinderNewFile
 
 echo "▸ Compiling protected fan helper…"
 swiftc -O -DFAN_CONTROL_HELPER -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" "${BUILD_VARIANT_FLAGS[@]}" \
@@ -778,7 +778,7 @@ swiftc -O -DFAN_CONTROL_HELPER -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS
 
 echo "▸ Compiling Now Playing adapter…"
 swiftc -O -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" -emit-library \
-    -module-name VorssaintNowPlaying \
+    -module-name AlloyBarNowPlaying \
     Sources/NowPlayingAdapter/NowPlayingAdapter.swift \
     Sources/NowPlayingAdapter/NowPlayingQueue.swift \
     Sources/NowPlayingAdapter/NowPlayingSelection.swift \
@@ -836,9 +836,9 @@ cp Resources/agent-prices.json "$STAGE/Contents/Resources/agent-prices.json"
 cp Resources/com.cgradying.alloybar.fan-control.plist \
     "$STAGE/Contents/Library/LaunchDaemons/$FAN_HELPER_ID.plist"
 cp Resources/Info.plist "$STAGE/Contents/Info.plist"
-FINDER_EXTENSION="$STAGE/Contents/PlugIns/VorssaintFinderNewFile.appex"
+FINDER_EXTENSION="$STAGE/Contents/PlugIns/AlloyBarFinderNewFile.appex"
 mkdir -p "$FINDER_EXTENSION/Contents/MacOS" "$FINDER_EXTENSION/Contents/Resources"
-cp build/VorssaintFinderNewFile "$FINDER_EXTENSION/Contents/MacOS/"
+cp build/AlloyBarFinderNewFile "$FINDER_EXTENSION/Contents/MacOS/"
 cp Resources/FinderNewFileExtension/Info.plist "$FINDER_EXTENSION/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $APP_BUNDLE_ID.finder-new-file" "$FINDER_EXTENSION/Contents/Info.plist"
 for lproj in Resources/FinderNewFileExtension/*.lproj(N); do

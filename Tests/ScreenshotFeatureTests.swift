@@ -4509,7 +4509,7 @@ enum ScreenshotFeatureTests {
 
             let partial = Data("bplist00".utf8)
             let result = partial.withUnsafeBytes {
-                setxattr(cache.path, "com.vorssaint.utils.copiedScreenshots",
+                setxattr(cache.path, "com.cgradying.alloybar.copiedScreenshots",
                          $0.baseAddress, $0.count, 0, 0)
             }
             suite.expect(result == 0, "the disposable directory accepts an incomplete index")

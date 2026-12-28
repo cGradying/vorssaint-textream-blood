@@ -1273,18 +1273,101 @@ enum AgentLogReader {
         readAppended(cursor, shouldContinue: shouldContinue, including: copilotHistoryLine, line: line)
     }
 
+    /// Zero-copy streaming variant for multi-GB JSONL logs: hands raw buffer
+    /// pointers straight to `parseRaw` without allocating a `Data` per line.
+    static func readAppendedRaw(_ cursor: AgentLogCursor, since horizon: Date = .distantPast,
+                                shouldContinue: () -> Bool = { true },
+                                line: (UnsafePointer<UInt8>, Int) -> Void) {
+        guard shouldContinue() else { return }
+        if cursor.provider == .opencode {
+            readAppended(cursor, since: horizon, shouldContinue: shouldContinue) { data in
+                data.withUnsafeBytes { raw in
+                    guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+                    line(base, raw.count)
+                }
+            }
+            return
+        }
+        if cursor.provider == .cursor {
+            readAppended(cursor, since: horizon, shouldContinue: shouldContinue) { data in
+                data.withUnsafeBytes { raw in
+                    guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+                    line(base, raw.count)
+                }
+            }
+            return
+        }
+        readRegularFileRaw(cursor, shouldContinue: shouldContinue, line: line)
+    }
+
+    private static func readRegularFileRaw(_ cursor: AgentLogCursor,
+                                           shouldContinue: () -> Bool,
+                                           line: (UnsafePointer<UInt8>, Int) -> Void) {
+        var info = stat()
+        guard stat(cursor.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return }
+        let size = UInt64(max(0, info.st_size))
+        let identity = UInt64(info.st_ino)
+        let modified = AgentLogCursor.modificationDate(info)
+        if cursor.needsUsageReplay || identity != cursor.identity || size < cursor.offset
+            || (size > cursor.offset && !cursor.holdsWhatWasRead(descriptor: nil)) {
+            cursor.needsUsageReplay = false
+            cursor.startOver(identity: identity)
+        }
+        cursor.modified = modified
+        defer { cursor.fingerprintRead(descriptor: nil) }
+        guard size > cursor.offset, let handle = FileHandle(forReadingAtPath: cursor.path) else { return }
+        defer { try? handle.close() }
+        do { try handle.seek(toOffset: cursor.offset) } catch { return }
+        // Reuse one mutable pending buffer to avoid O(K^2) copies on multi-chunk lines.
+        while cursor.offset < size, shouldContinue() {
+            let wanted = Int(min(UInt64(chunkSize), size - cursor.offset))
+            let read: Bool = autoreleasepool {
+                guard let chunk = try? handle.read(upToCount: wanted), !chunk.isEmpty else { return false }
+                cursor.offset += UInt64(chunk.count)
+                let scanFrom = cursor.pending.count
+                cursor.pending.append(chunk)
+                let count = cursor.pending.count
+                var start = 0
+                cursor.pending.withUnsafeBytes { raw in
+                    guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                    var position = scanFrom
+                    while position < count, let found = memchr(base + position, 0x0A, count - position) {
+                        let end = UnsafeRawPointer(base).distance(to: UnsafeRawPointer(found))
+                        if cursor.discarding {
+                            cursor.discarding = false
+                        } else if end > start, end - start <= maximumLine {
+                            line(base + start, end - start)
+                        }
+                        start = end + 1
+                        position = start
+                    }
+                }
+                if cursor.discarding || count - start > maximumLine {
+                    cursor.pending.removeAll(keepingCapacity: true)
+                    cursor.discarding = true
+                } else if start == count {
+                    cursor.pending.removeAll(keepingCapacity: true)
+                } else if start > 0 {
+                    cursor.pending = cursor.pending.subdata(in: start..<count)
+                }
+                return true
+            }
+            guard read else { break }
+        }
+    }
+
     private static func split(_ chunk: Data, cursor: AgentLogCursor,
                               including: ((Data, Range<Int>) -> Bool)?, line: (Data) -> Void) {
-        var buffer = cursor.pending
-        buffer.append(chunk)
+        let scanFrom = cursor.pending.count
+        cursor.pending.append(chunk)
         var start = 0
-        let count = buffer.count
+        let count = cursor.pending.count
         var lines: [Range<Int>] = []
-        buffer.withUnsafeBytes { raw in
+        cursor.pending.withUnsafeBytes { raw in
             guard let base = raw.baseAddress else { return }
             // What was carried over holds no line break; a long line is
             // not searched again with every chunk it spans.
-            var position = cursor.pending.count
+            var position = scanFrom
             while position < count, let found = memchr(base + position, 0x0A, count - position) {
                 let end = base.distance(to: UnsafeRawPointer(found))
                 lines.append(start..<end)
@@ -1297,17 +1380,19 @@ enum AgentLogReader {
                 cursor.discarding = false
                 continue
             }
-            if !range.isEmpty, range.count <= maximumLine, including?(buffer, range) != false {
-                line(buffer.subdata(in: range))
+            if !range.isEmpty, range.count <= maximumLine, including?(cursor.pending, range) != false {
+                line(cursor.pending.subdata(in: range))
             }
         }
         // Once a line is oversized, scan only for its terminator. Retaining
         // subsequent fragments would rebuild a buffer we can never deliver.
         if cursor.discarding || count - start > maximumLine {
-            cursor.pending = Data()
+            cursor.pending.removeAll(keepingCapacity: true)
             cursor.discarding = true
-        } else {
-            cursor.pending = start < count ? buffer.subdata(in: start..<count) : Data()
+        } else if start == count {
+            cursor.pending.removeAll(keepingCapacity: true)
+        } else if start > 0 {
+            cursor.pending = cursor.pending.subdata(in: start..<count)
         }
     }
 }

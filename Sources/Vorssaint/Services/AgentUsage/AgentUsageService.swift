@@ -46,7 +46,7 @@ final class AgentUsageService: ObservableObject {
     /// pause; a launch after a crash reads again only what came after.
     private static let saveInterval: TimeInterval = 5 * 60
 
-    private let queue = DispatchQueue(label: "com.vorssaint.agent-usage", qos: .utility, autoreleaseFrequency: .workItem)
+    private let queue = DispatchQueue(label: "com.cgradying.alloybar.agent-usage", qos: .utility, autoreleaseFrequency: .workItem)
     private let home = FileManager.default.homeDirectoryForCurrentUser
 
     /// Lets a stop end a first read that is still going on the queue.
@@ -70,7 +70,7 @@ final class AgentUsageService: ObservableObject {
     private var pricesFailed = false
     /// When the list on disk was downloaded; nil until the queue has looked.
     private var pricesSaved: Date?
-    private let claudeAccountQueue = DispatchQueue(label: "com.vorssaint.claude-limits", qos: .utility)
+    private let claudeAccountQueue = DispatchQueue(label: "com.cgradying.alloybar.claude-limits", qos: .utility)
     private var claudeAccountRequest: AgentClaudeServer.Request?
     private var claudeAccountAttempted = Date.distantPast
     /// Checks in a row that Claude Code did not answer, counted again from
@@ -561,10 +561,7 @@ final class AgentUsageService: ObservableObject {
         cursors[path] = cursor
         let now = Date()
         var changed = false
-        let consume: (Data) -> Void = { [self] line in
-            // Apply in log order while the chunk is alive instead of retaining
-            // every parsed entry until a potentially multi-gigabyte file ends.
-            let entries = provider.reader.parse(line, state: &cursor.state, now: now)
+        let consumeEntries: ([AgentLogEntry]) -> Void = { [self] entries in
             guard !entries.isEmpty else { return }
             changed = true
             let isSubagent = provider == .opencode && !cursor.state.parentSession.isEmpty
@@ -577,10 +574,19 @@ final class AgentUsageService: ObservableObject {
             finished.forEach(report)
         }
         if provider.reader.readsFullHistoryFirst && cursor.offset == 0 {
-            AgentLogReader.readCopilotHistory(cursor, shouldContinue: { !cancellation.isCancelled }, line: consume)
+            AgentLogReader.readCopilotHistory(cursor, shouldContinue: { !cancellation.isCancelled }) { line in
+                consumeEntries(provider.reader.parse(line, state: &cursor.state, now: now))
+            }
+        } else if provider == .claude || provider == .antigravity {
+            AgentLogReader.readAppendedRaw(cursor, since: now.addingTimeInterval(-Self.horizon),
+                                           shouldContinue: { !cancellation.isCancelled }) { base, count in
+                consumeEntries(provider.reader.parseRaw(base, count: count, state: &cursor.state, now: now))
+            }
         } else {
             AgentLogReader.readAppended(cursor, since: now.addingTimeInterval(-Self.horizon),
-                                        shouldContinue: { !cancellation.isCancelled }, line: consume)
+                                        shouldContinue: { !cancellation.isCancelled }) { line in
+                consumeEntries(provider.reader.parse(line, state: &cursor.state, now: now))
+            }
         }
         return changed
     }

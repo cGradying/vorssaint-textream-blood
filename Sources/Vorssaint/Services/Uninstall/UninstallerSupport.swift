@@ -770,11 +770,13 @@ enum UninstallerSupport {
         return identity
     }
 
+    private static let trailingVersionRegex = try? NSRegularExpression(
+        pattern: #"\s+(?:\d+(\.\d+)*|nightly|beta|alpha|dev|canary|preview|insider|stable|release|rc|lts|developer edition|technology preview)\s*$"#,
+        options: [.caseInsensitive])
+
     static func nameWithoutTrailingVersion(_ raw: String) -> String {
         let stripped = strippedAppName(raw)
-        let suffixes = #"\d+(\.\d+)*|nightly|beta|alpha|dev|canary|preview|insider|stable|release|rc|lts|developer edition|technology preview"#
-        guard let regex = try? NSRegularExpression(
-            pattern: "\\s+(?:\(suffixes))\\s*$", options: [.caseInsensitive]) else {
+        guard let regex = trailingVersionRegex else {
             return stripped
         }
         let range = NSRange(stripped.startIndex..., in: stripped)

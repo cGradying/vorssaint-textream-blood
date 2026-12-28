@@ -1468,7 +1468,7 @@ enum ScreenshotSupport {
         }
     }
 
-    private static let copyIndexAttribute = "com.vorssaint.utils.copiedScreenshots"
+    private static let copyIndexAttribute = "com.cgradying.alloybar.copiedScreenshots"
     private static let copyIndexLimit = 64 * 1024
     // Accessed only under copiedFileLock. A volume without extended attributes
     // can still retain this session's copies in the same opened directory.
@@ -1759,8 +1759,10 @@ enum ScreenshotSupport {
     /// Replaces runs like "%#", "%##", "%###" with `number`, zero-padded to
     /// the run's length (minus the leading "%"). Matches are expanded from
     /// the end of the string backwards so earlier ranges stay valid.
+    private static let numberTokenRegex = try? NSRegularExpression(pattern: "%#+")
+
     private static func applyingNumberTokens(_ pattern: String, number: Int) -> String {
-        guard let regex = try? NSRegularExpression(pattern: "%#+") else { return pattern }
+        guard let regex = numberTokenRegex else { return pattern }
         let fullRange = NSRange(pattern.startIndex..<pattern.endIndex, in: pattern)
         var result = pattern
         let matches = regex.matches(in: pattern, range: fullRange)

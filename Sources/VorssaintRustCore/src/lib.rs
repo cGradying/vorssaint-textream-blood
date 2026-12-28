@@ -10,6 +10,7 @@ pub mod brightness_ddc;
 pub mod disk_smart;
 pub mod expr_eval;
 pub mod keyboard_debounce;
+pub mod log_scanner;
 pub mod peripheral_battery;
 pub mod recorder_motion;
 pub mod scroll_media;

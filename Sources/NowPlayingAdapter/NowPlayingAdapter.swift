@@ -98,8 +98,8 @@ func emit(_ reply: [String: Any]) {
 }
 
 /// Entry point called from perl. Prints exactly one line and returns.
-@_cdecl("vorssaint_now_playing_get")
-public func vorssaintNowPlayingGet() {
+@_cdecl("alloybar_now_playing_get")
+public func alloybarNowPlayingGet() {
     let handle = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY)
     guard let getInfo = function(handle, "MRMediaRemoteGetNowPlayingInfo", as: InfoFunction.self) else {
         emit(["error": "MRMediaRemoteGetNowPlayingInfo unavailable"])
@@ -116,7 +116,7 @@ public func vorssaintNowPlayingGet() {
         NotchNativeQueue.observe([:])
         return
     }
-    let queue = DispatchQueue(label: "com.vorssaint.now-playing-adapter")
+    let queue = DispatchQueue(label: "com.cgradying.alloybar.now-playing-adapter")
     let group = DispatchGroup()
     let lock = NSLock()
     var reply: [String: Any] = [:]
@@ -266,14 +266,14 @@ public func vorssaintNowPlayingGet() {
 
 /// One adapter process while a music surface is subscribed. Native change
 /// notifications replace polling; closing stdin also ends it if the app exits.
-@_cdecl("vorssaint_now_playing_watch_all")
-public func vorssaintNowPlayingWatchAll() {
+@_cdecl("alloybar_now_playing_watch_all")
+public func alloybarNowPlayingWatchAll() {
     NotchNativePlayback.includeOtherPlayers = true
-    vorssaintNowPlayingWatch()
+    alloybarNowPlayingWatch()
 }
 
-@_cdecl("vorssaint_now_playing_watch")
-public func vorssaintNowPlayingWatch() {
+@_cdecl("alloybar_now_playing_watch")
+public func alloybarNowPlayingWatch() {
     typealias Register = @convention(c) (DispatchQueue) -> Void
     let handle = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY)
     guard let register = function(handle, "MRMediaRemoteRegisterForNowPlayingNotifications", as: Register.self) else {
@@ -282,7 +282,7 @@ public func vorssaintNowPlayingWatch() {
     }
     watching = true
     register(.main)
-    let reader = DispatchQueue(label: "com.vorssaint.now-playing-watch")
+    let reader = DispatchQueue(label: "com.cgradying.alloybar.now-playing-watch")
     var pending: DispatchWorkItem?
     let names = ["kMRMediaRemoteNowPlayingInfoDidChangeNotification",
                  "kMRMediaRemoteNowPlayingApplicationDidChangeNotification",
@@ -296,7 +296,7 @@ public func vorssaintNowPlayingWatch() {
         + [NotchNativePlayback.stringConstant("kMRMediaRemotePlayerPlaybackStateDidChangeNotification")].compactMap { $0 }
     func refresh() {
         pending?.cancel()
-        let work = DispatchWorkItem { vorssaintNowPlayingGet() }
+        let work = DispatchWorkItem { alloybarNowPlayingGet() }
         pending = work
         reader.asyncAfter(deadline: .now() + 0.12, execute: work)
     }
@@ -320,7 +320,7 @@ public func vorssaintNowPlayingWatch() {
             }
         }
     }
-    reader.async { vorssaintNowPlayingGet() }
+    reader.async { alloybarNowPlayingGet() }
     withExtendedLifetime((observers, termination)) { RunLoop.main.run() }
 }
 
@@ -330,7 +330,7 @@ private func sendPlaybackCommand(_ request: NotchPlaybackRequest) {
     case .source(let selection):
         NotchNativeQueue.configure(nil)
         NotchNativePlayback.choose(selection)
-        vorssaintNowPlayingGet()
+        alloybarNowPlayingGet()
         return
     case .validate(let id, let context):
         emit(["validationRequest": id.uuidString,
