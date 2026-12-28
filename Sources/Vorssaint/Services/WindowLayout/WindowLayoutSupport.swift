@@ -4,6 +4,7 @@
 import CoreGraphics
 import Darwin
 import Foundation
+import VorssaintRustCore
 
 enum WindowLayoutTargetCapability: Equatable {
     case position
@@ -441,16 +442,22 @@ enum WindowLayoutGeometry {
     static func settledFrameRefreshAccepts(actual: WindowLayoutFrame,
                                            settled: WindowLayoutSettledFrame,
                                            tolerance: CGFloat) -> Bool {
-        if actual.isClose(to: settled.requested, tolerance: tolerance) { return true }
-        func approaches(_ read: CGFloat, _ earlier: CGFloat, _ requested: CGFloat) -> Bool {
-            abs(read - requested) <= abs(earlier - requested) + tolerance
+        let a: (Double, Double, Double, Double) = (actual.origin.x, actual.origin.y, actual.size.width, actual.size.height)
+        let e: (Double, Double, Double, Double) = (settled.actual.origin.x, settled.actual.origin.y, settled.actual.size.width, settled.actual.size.height)
+        let r: (Double, Double, Double, Double) = (settled.requested.origin.x, settled.requested.origin.y, settled.requested.size.width, settled.requested.size.height)
+        var av = a, ev = e, rv = r
+        return withUnsafeBytes(of: &av) { ap in
+            withUnsafeBytes(of: &ev) { ep in
+                withUnsafeBytes(of: &rv) { rp in
+                    vrs_win_settled_refresh_accepts(
+                        ap.baseAddress!.assumingMemoryBound(to: Double.self),
+                        ep.baseAddress!.assumingMemoryBound(to: Double.self),
+                        rp.baseAddress!.assumingMemoryBound(to: Double.self),
+                        Double(tolerance)
+                    ) != 0
+                }
+            }
         }
-        let requested = settled.requested
-        let earlier = settled.actual
-        return approaches(actual.origin.x, earlier.origin.x, requested.origin.x)
-            && approaches(actual.origin.y, earlier.origin.y, requested.origin.y)
-            && approaches(actual.size.width, earlier.size.width, requested.size.width)
-            && approaches(actual.size.height, earlier.size.height, requested.size.height)
     }
 
     /// Where a repeated half action goes: asking for the same half again keeps
@@ -483,54 +490,25 @@ enum WindowLayoutGeometry {
                                frames: [CGRect],
                                direction: DisplayDirection) -> Int? {
         guard frames.indices.contains(currentIndex) else { return nil }
-        let current = frames[currentIndex]
-        return frames.indices
-            .filter {
-                switch direction {
-                case .left: frames[$0].minX < current.minX
-                case .right: frames[$0].minX > current.minX
-                case .up: frames[$0].minY >= current.maxY
-                case .down: frames[$0].maxY <= current.minY
-                }
-            }
-            .min { lhs, rhs in
-                let lhsFrame = frames[lhs]
-                let rhsFrame = frames[rhs]
-                let lhsPosition: CGFloat
-                let rhsPosition: CGFloat
-                let lhsCenterDistance: CGFloat
-                let rhsCenterDistance: CGFloat
-                switch direction {
-                case .left, .right:
-                    lhsPosition = lhsFrame.minX
-                    rhsPosition = rhsFrame.minX
-                    lhsCenterDistance = abs(lhsFrame.midY - current.midY)
-                    rhsCenterDistance = abs(rhsFrame.midY - current.midY)
-                case .up:
-                    lhsPosition = lhsFrame.minY
-                    rhsPosition = rhsFrame.minY
-                    lhsCenterDistance = abs(lhsFrame.midX - current.midX)
-                    rhsCenterDistance = abs(rhsFrame.midX - current.midX)
-                case .down:
-                    // minY is the far edge when moving down. Rank by the
-                    // candidate's facing (top) edge, so a taller display
-                    // directly below beats a shorter, offset one.
-                    lhsPosition = lhsFrame.maxY
-                    rhsPosition = rhsFrame.maxY
-                    lhsCenterDistance = abs(lhsFrame.midX - current.midX)
-                    rhsCenterDistance = abs(rhsFrame.midX - current.midX)
-                }
-                if lhsPosition != rhsPosition {
-                    return switch direction {
-                    case .right, .up: lhsPosition < rhsPosition
-                    case .left, .down: lhsPosition > rhsPosition
-                    }
-                }
-                if lhsCenterDistance != rhsCenterDistance {
-                    return lhsCenterDistance < rhsCenterDistance
-                }
-                return lhs < rhs
-            }
+        let dirByte: UInt8
+        switch direction {
+        case .left: dirByte = 0
+        case .right: dirByte = 1
+        case .up: dirByte = 2
+        case .down: dirByte = 3
+        }
+        var flat = [Double]()
+        flat.reserveCapacity(frames.count * 4)
+        for f in frames {
+            flat.append(Double(f.origin.x))
+            flat.append(Double(f.origin.y))
+            flat.append(Double(f.size.width))
+            flat.append(Double(f.size.height))
+        }
+        let idx = flat.withUnsafeBufferPointer { fp in
+            vrs_win_neighbour_index(Int64(currentIndex), fp.baseAddress, frames.count, dirByte)
+        }
+        return idx >= 0 ? Int(idx) : nil
     }
 
     static func rect(for action: WindowLayoutAction,
@@ -539,6 +517,27 @@ enum WindowLayoutGeometry {
                      windowGap: CGFloat = 0,
                      screenGap: CGFloat = 0,
                      marginPercent: Double = WindowLayoutMargin.defaultPercent) -> CGRect {
+        var cur: (Double, Double, Double, Double) = (current.origin.x, current.origin.y, current.size.width, current.size.height)
+        var vis: (Double, Double, Double, Double) = (visibleFrame.origin.x, visibleFrame.origin.y, visibleFrame.size.width, visibleFrame.size.height)
+        var out: (Double, Double, Double, Double) = (0, 0, 0, 0)
+        let ok = withUnsafeBytes(of: &cur) { cp in
+            withUnsafeBytes(of: &vis) { vp in
+                withUnsafeMutableBytes(of: &out) { op in
+                    vrs_win_rect(
+                        action.shortcutID,
+                        cp.baseAddress!.assumingMemoryBound(to: Double.self),
+                        vp.baseAddress!.assumingMemoryBound(to: Double.self),
+                        Double(windowGap),
+                        Double(screenGap),
+                        marginPercent,
+                        op.baseAddress!.assumingMemoryBound(to: Double.self)
+                    )
+                }
+            }
+        }
+        if ok != 0 {
+            return CGRect(x: out.0, y: out.1, width: out.2, height: out.3)
+        }
         // Only placements that tile against the screen edge take the screen
         // gap. The exempt actions keep their own geometry: margin maximize's
         // percentage margin, center's size clamp, and the pass-through
@@ -746,6 +745,26 @@ enum WindowLayoutGeometry {
                              targetRect: CGRect,
                              actualSize: CGSize,
                              visibleFrame: CGRect) -> CGRect {
+        var t: (Double, Double, Double, Double) = (targetRect.origin.x, targetRect.origin.y, targetRect.size.width, targetRect.size.height)
+        var vis: (Double, Double, Double, Double) = (visibleFrame.origin.x, visibleFrame.origin.y, visibleFrame.size.width, visibleFrame.size.height)
+        var out: (Double, Double, Double, Double) = (0, 0, 0, 0)
+        let ok = withUnsafeBytes(of: &t) { tp in
+            withUnsafeBytes(of: &vis) { vp in
+                withUnsafeMutableBytes(of: &out) { op in
+                    vrs_win_anchored_rect(
+                        action.shortcutID,
+                        tp.baseAddress!.assumingMemoryBound(to: Double.self),
+                        Double(actualSize.width),
+                        Double(actualSize.height),
+                        vp.baseAddress!.assumingMemoryBound(to: Double.self),
+                        op.baseAddress!.assumingMemoryBound(to: Double.self)
+                    )
+                }
+            }
+        }
+        if ok != 0 {
+            return CGRect(x: out.0, y: out.1, width: out.2, height: out.3)
+        }
         guard action != .maximize, action != .restore,
               action != .previousDisplay, action != .nextDisplay,
               action != .fullScreen else { return targetRect.integral }

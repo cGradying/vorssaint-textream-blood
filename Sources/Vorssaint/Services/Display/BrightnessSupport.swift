@@ -4,6 +4,7 @@
 import AppKit
 import CoreAudio
 import Foundation
+import VorssaintRustCore
 
 /// Pure DDC/CI helpers for the display brightness feature: packet building,
 /// reply parsing, value scaling and the display-to-service match score. No
@@ -218,10 +219,11 @@ enum BrightnessSupport {
     /// moved backwards, waits nothing.
     static func ddcCommandDelay(nowMicroseconds: UInt64,
                                 lastCommandEndMicroseconds: UInt64?) -> UInt32 {
-        guard let last = lastCommandEndMicroseconds, last <= nowMicroseconds else { return 0 }
-        let elapsed = nowMicroseconds - last
-        guard elapsed < commandIntervalMicroseconds else { return 0 }
-        return UInt32(commandIntervalMicroseconds - elapsed)
+        vrs_ddc_command_delay(
+            nowMicroseconds,
+            lastCommandEndMicroseconds != nil ? 1 : 0,
+            lastCommandEndMicroseconds ?? 0
+        )
     }
 
     /// Wraps a DDC payload: length-tagged header, payload, XOR checksum. The
@@ -230,6 +232,15 @@ enum BrightnessSupport {
     /// request without the source address and replay their previous reply,
     /// so the luminance read never lands and the range is never learned.
     static func packet(payload: [UInt8]) -> [UInt8] {
+        if payload.count <= 125 {
+            var out = [UInt8](repeating: 0, count: payload.count + 3)
+            let written = payload.withUnsafeBufferPointer { pp in
+                out.withUnsafeMutableBufferPointer { op in
+                    vrs_ddc_packet(pp.baseAddress, payload.count, op.baseAddress, op.count)
+                }
+            }
+            if written == payload.count + 3 { return out }
+        }
         var bytes: [UInt8] = [UInt8(0x80 | (payload.count + 1)), UInt8(payload.count)]
         bytes.append(contentsOf: payload)
         let seed = UInt8(chipAddress << 1) ^ UInt8(dataAddress)
@@ -255,14 +266,12 @@ enum BrightnessSupport {
     /// answer; checking the code keeps that from reading as this control.
     static func parseReply(_ reply: [UInt8], code: UInt8) -> (current: UInt16, maximum: UInt16)? {
         guard reply.count >= replyLength else { return nil }
-        let checksum = reply[0..<(reply.count - 1)].reduce(UInt8(0x50)) { $0 ^ $1 }
-        guard checksum == reply[reply.count - 1],
-              reply[2] == getVCPReplyOpcode,
-              reply[3] == 0,
-              reply[4] == code else { return nil }
-        let maximum = UInt16(reply[6]) << 8 | UInt16(reply[7])
-        let current = UInt16(reply[8]) << 8 | UInt16(reply[9])
-        return (current, maximum)
+        var current: UInt16 = 0
+        var maximum: UInt16 = 0
+        let ok = reply.withUnsafeBufferPointer { rp in
+            vrs_ddc_parse_reply(rp.baseAddress, reply.count, code, &current, &maximum)
+        }
+        return ok != 0 ? (current, maximum) : nil
     }
 
     /// A display that reports no range still accepts writes; treat it as the
@@ -585,8 +594,14 @@ enum BrightnessSupport {
     /// A gamma table scaled toward black. Factor one returns the input
     /// untouched so restoring is bit-exact.
     static func scaledGammaTable(_ table: [Float], factor: Float) -> [Float] {
-        guard factor < 1 else { return table }
-        return table.map { $0 * factor }
+        guard factor < 1, !table.isEmpty else { return table }
+        var out = [Float](repeating: 0, count: table.count)
+        let ok = table.withUnsafeBufferPointer { ip in
+            out.withUnsafeMutableBufferPointer { op in
+                vrs_ddc_scale_gamma(ip.baseAddress, table.count, factor, op.baseAddress)
+            }
+        }
+        return ok != 0 ? out : table.map { $0 * factor }
     }
 
     /// The gamma scale to put back on a software-dimmed display when the
@@ -733,17 +748,12 @@ enum BrightnessSupport {
     }
 
     static func brightnessKeyEvent(subtype: Int, data1: Int) -> BrightnessKeyEvent? {
-        guard subtype == 8 else { return nil }
-        let raw = UInt32(truncatingIfNeeded: data1)
-        let state = Int((raw >> 8) & 0xFF)
-        guard state == 10 || state == 11 else { return nil }
-        let delta: Double
-        switch (raw >> 16) & 0xFFFF {
-        case 2: delta = brightnessKeyStep
-        case 3: delta = -brightnessKeyStep
-        default: return nil
-        }
-        return BrightnessKeyEvent(delta: delta, isKeyDown: state == 10, isRepeat: (raw & 0x1) != 0)
+        var delta: Double = 0
+        var isDown: UInt8 = 0
+        var isRepeat: UInt8 = 0
+        let ok = vrs_ddc_key_event(Int64(subtype), Int64(data1), &delta, &isDown, &isRepeat)
+        guard ok != 0 else { return nil }
+        return BrightnessKeyEvent(delta: delta, isKeyDown: isDown != 0, isRepeat: isRepeat != 0)
     }
 
     static func isKeyboardLightPress(subtype: Int, data1: Int) -> Bool {

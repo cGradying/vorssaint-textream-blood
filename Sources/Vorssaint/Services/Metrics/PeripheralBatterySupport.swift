@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Vorssaint
 
 import Foundation
+import VorssaintRustCore
 
 enum PeripheralBatteryKind: String, Comparable {
     case keyboard, mouse, trackpad, audio, device
@@ -55,6 +56,11 @@ enum PeripheralBatterySupport {
         case let float as Float:
             raw = Double(float)
         case let string as String:
+            if string.utf8.allSatisfy({ $0 < 0x80 }) {
+                var copy = string
+                let pct = copy.withUTF8 { sp in vrs_pbatt_parse_percent(sp.baseAddress, sp.count) }
+                if pct >= 0 { return Int(pct) }
+            }
             let cleaned = string
                 .replacingOccurrences(of: "%", with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -146,6 +152,40 @@ enum PeripheralBatterySupport {
                      primaryUsagePage: Int?,
                      primaryUsage: Int?,
                      usagePairs: [[String: Any]]) -> PeripheralBatteryKind {
+        let combined = minorType.map { "\(product) \($0)" } ?? product
+        if combined.utf8.allSatisfy({ $0 < 0x80 }) {
+            var usages: [Int64] = []
+            usages.reserveCapacity((usagePairs.count + 1) * 2)
+            if let primaryUsagePage, let primaryUsage {
+                usages.append(Int64(primaryUsagePage))
+                usages.append(Int64(primaryUsage))
+            }
+            for pair in usagePairs {
+                let page = int(from: pair["DeviceUsagePage"])
+                    ?? int(from: pair["PrimaryUsagePage"])
+                    ?? int(from: pair["UsagePage"])
+                let usage = int(from: pair["DeviceUsage"])
+                    ?? int(from: pair["PrimaryUsage"])
+                    ?? int(from: pair["Usage"])
+                if let page, let usage {
+                    usages.append(Int64(page))
+                    usages.append(Int64(usage))
+                }
+            }
+            var textCopy = combined
+            let code = textCopy.withUTF8 { tp in
+                usages.withUnsafeBufferPointer { up in
+                    vrs_pbatt_classify_kind(tp.baseAddress, tp.count, up.baseAddress, usages.count / 2)
+                }
+            }
+            switch code {
+            case 0: return .keyboard
+            case 1: return .mouse
+            case 2: return .trackpad
+            case 3: return .audio
+            default: return .device
+            }
+        }
         let normalized = [product, minorType]
             .compactMap { $0 }
             .joined(separator: " ")
@@ -343,8 +383,6 @@ enum PeripheralBatteryRefreshPolicy {
                                             lastFinishedAt: TimeInterval,
                                             isRunning: Bool,
                                             interval: TimeInterval) -> Bool {
-        guard !isRunning else { return false }
-        let lastAttempt = max(lastStartedAt, lastFinishedAt)
-        return now - lastAttempt >= interval
+        vrs_pbatt_should_refresh(now, lastStartedAt, lastFinishedAt, isRunning ? 1 : 0, interval) != 0
     }
 }

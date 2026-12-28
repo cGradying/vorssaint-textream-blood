@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Vorssaint
 
 import Foundation
+import VorssaintRustCore
 
 enum AgentPeriod: String, CaseIterable, Identifiable {
     case today, week, month
@@ -233,6 +234,8 @@ enum AgentUsageSummary {
         var names: [String: String] = [:]
         let recent = now.addingTimeInterval(-burnWindow)
         let lastDay = starts.count - 1
+        let dayStartTS = starts.map(\.timeIntervalSinceReferenceDate)
+        let hourStartTS = hourStarts.map(\.timeIntervalSinceReferenceDate)
 
         for record in records where providers.contains(record.provider) {
             snapshot.seen.insert(record.provider)
@@ -244,9 +247,9 @@ enum AgentUsageSummary {
                 snapshot.burnRate[record.provider, default: AgentTotals()].add(record)
             }
             guard let first = starts.first, record.date >= first, record.date < tomorrow,
-                  let day = index(of: record.date, in: starts) else { continue }
+                  let day = index(ofTimestamp: record.date.timeIntervalSinceReferenceDate, in: dayStartTS) else { continue }
             days[day].byProvider[record.provider, default: AgentTotals()].add(record)
-            if day == lastDay, let hour = index(of: record.date, in: hourStarts) {
+            if day == lastDay, let hour = index(ofTimestamp: record.date.timeIntervalSinceReferenceDate, in: hourStartTS) {
                 hours[hour].byProvider[record.provider, default: AgentTotals()].add(record)
             }
             // One name per model string, not per response: the history can
@@ -314,6 +317,16 @@ enum AgentUsageSummary {
     }
 
     /// The last start at or before `date`, by bisection.
+    /// The last start timestamp at or before `timestamp`, by Rust bisection.
+    static func index(ofTimestamp timestamp: Double, in starts: [Double]) -> Int? {
+        guard !starts.isEmpty else { return nil }
+        let idx = starts.withUnsafeBufferPointer { tp in
+            vrs_agent_bucket_index(tp.baseAddress, tp.count, timestamp)
+        }
+        return idx >= 0 ? Int(idx) : nil
+    }
+
+    /// The last start at or before `date`, by bisection.
     static func index(of date: Date, in starts: [Date]) -> Int? {
         guard let first = starts.first, date >= first else { return nil }
         var low = 0, high = starts.count - 1
@@ -328,20 +341,85 @@ enum AgentUsageSummary {
     /// last five hours from that moment, the renewal time the provider's own
     /// usage page shows.
     static func currentBlock(_ records: [AgentUsageRecord], now: Date) -> AgentBlock? {
-        var block: AgentBlock?
-        // Sorting positions moves no strings: a day of records is thousands.
-        for position in records.indices.sorted(by: { records[$0].date < records[$1].date }) {
-            let record = records[position]
-            if let current = block, record.date < current.end {
-                block?.totals.add(record)
-                continue
+        guard !records.isEmpty else { return nil }
+        let n = records.count
+        var dates = [Double](repeating: 0, count: n)
+        var inputs = [Int64](repeating: 0, count: n)
+        var cw = [Int64](repeating: 0, count: n)
+        var cr = [Int64](repeating: 0, count: n)
+        var outputs = [Int64](repeating: 0, count: n)
+        var reasonings = [Int64](repeating: 0, count: n)
+        var reqs = [Int64](repeating: 0, count: n)
+        var costs = [Double](repeating: 0, count: n)
+        var hasCost = [UInt8](repeating: 0, count: n)
+        var savings = [Double](repeating: 0, count: n)
+        for i in 0..<n {
+            let r = records[i]
+            dates[i] = r.date.timeIntervalSinceReferenceDate
+            inputs[i] = Int64(r.tokens.input)
+            cw[i] = Int64(r.tokens.cacheWrite)
+            cr[i] = Int64(r.tokens.cacheRead)
+            outputs[i] = Int64(r.tokens.output)
+            reasonings[i] = Int64(r.tokens.reasoning)
+            reqs[i] = Int64(r.requests)
+            if let price = r.cost {
+                costs[i] = price
+                hasCost[i] = 1
             }
-            var next = AgentBlock(start: record.date, end: record.date.addingTimeInterval(blockLength), totals: AgentTotals())
-            next.totals.add(record)
-            block = next
+            savings[i] = r.savings
         }
-        guard let block, block.end > now else { return nil }
-        return block
+        var outInts = [Int64](repeating: 0, count: 7)
+        var outDoubles = [Double](repeating: 0, count: 4)
+        let ok = dates.withUnsafeBufferPointer { dp in
+            inputs.withUnsafeBufferPointer { ip in
+                cw.withUnsafeBufferPointer { cwp in
+                    cr.withUnsafeBufferPointer { crp in
+                        outputs.withUnsafeBufferPointer { op in
+                            reasonings.withUnsafeBufferPointer { rrp in
+                                reqs.withUnsafeBufferPointer { rqp in
+                                    costs.withUnsafeBufferPointer { cp in
+                                        hasCost.withUnsafeBufferPointer { hcp in
+                                            savings.withUnsafeBufferPointer { sp in
+                                                outInts.withUnsafeMutableBufferPointer { oip in
+                                                    outDoubles.withUnsafeMutableBufferPointer { odp in
+                                                        vrs_agent_claude_block(
+                                                            dp.baseAddress, ip.baseAddress, cwp.baseAddress, crp.baseAddress,
+                                                            op.baseAddress, rrp.baseAddress, rqp.baseAddress, cp.baseAddress,
+                                                            hcp.baseAddress, sp.baseAddress, n,
+                                                            now.timeIntervalSinceReferenceDate, blockLength,
+                                                            oip.baseAddress, odp.baseAddress
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        guard ok != 0 else { return nil }
+        let totals = AgentTotals(
+            tokens: AgentTokens(
+                input: Int(outInts[0]),
+                cacheWrite: Int(outInts[1]),
+                cacheRead: Int(outInts[2]),
+                output: Int(outInts[3]),
+                reasoning: Int(outInts[4])
+            ),
+            cost: outDoubles[2],
+            savings: outDoubles[3],
+            requests: Int(outInts[5]),
+            unpriced: Int(outInts[6])
+        )
+        return AgentBlock(
+            start: Date(timeIntervalSinceReferenceDate: outDoubles[0]),
+            end: Date(timeIntervalSinceReferenceDate: outDoubles[1]),
+            totals: totals
+        )
     }
 }
 

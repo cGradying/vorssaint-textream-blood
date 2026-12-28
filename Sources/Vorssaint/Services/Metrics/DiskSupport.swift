@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Vorssaint
 
 import Foundation
+import VorssaintRustCore
 
 struct DiskSMARTReading: Equatable {
     var status: String?
@@ -104,17 +105,43 @@ enum DiskSupport {
     /// missing reading, and calculate physical usage from the raw free count.
     static func capacity(total: UInt64, rawFree: UInt64?, importantFree: UInt64?)
         -> (free: UInt64, used: UInt64, purgeable: UInt64?)? {
-        guard total > 0, rawFree != nil || importantFree != nil else { return nil }
-        let free = min(total, max(rawFree ?? 0, importantFree ?? 0))
-        let physicalFree = min(total, rawFree ?? free)
-        let purgeable = rawFree != nil && free > physicalFree ? free - physicalFree : nil
-        return (free, total - physicalFree, purgeable)
+        var triple: (UInt64, UInt64, UInt64) = (0, 0, 0)
+        var hasPurgeable: UInt8 = 0
+        let ok = withUnsafeMutableBytes(of: &triple) { tp in
+            vrs_disk_capacity(
+                total,
+                rawFree != nil ? 1 : 0, rawFree ?? 0,
+                importantFree != nil ? 1 : 0, importantFree ?? 0,
+                tp.baseAddress!.assumingMemoryBound(to: UInt64.self),
+                &hasPurgeable
+            )
+        }
+        guard ok != 0 else { return nil }
+        return (triple.0, triple.1, hasPurgeable != 0 ? triple.2 : nil)
     }
 
     /// Short user-facing label for a volume format. `type` is the mount table
     /// token (statfs f_fstypename / diskutil FilesystemType); `name` is the
     /// verbose diskutil FilesystemName, used only to tell FAT widths apart.
     static func fileSystemLabel(type: String?, name: String? = nil) -> String? {
+        guard let rawType = type else { return nil }
+        if rawType.utf8.allSatisfy({ $0 < 0x80 }) {
+            var typeCopy = rawType
+            var nameCopy = name ?? ""
+            var out = [UInt8](repeating: 0, count: 16)
+            let n = typeCopy.withUTF8 { tp in
+                nameCopy.withUTF8 { np in
+                    out.withUnsafeMutableBufferPointer { op in
+                        vrs_disk_fs_label(
+                            tp.baseAddress, tp.count,
+                            np.baseAddress, np.count,
+                            op.baseAddress, op.count
+                        )
+                    }
+                }
+            }
+            return n > 0 ? String(decoding: out.prefix(n), as: UTF8.self) : nil
+        }
         guard let type = type?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
               !type.isEmpty else { return nil }
         switch type {
@@ -141,28 +168,20 @@ enum DiskSupport {
     }
 
     static func nvmeBytes(low: UInt64?, high: UInt64?) -> UInt64? {
-        guard let low else { return nil }
-        let high = high ?? 0
-        guard high <= UInt64(UInt32.max) else { return nil }
-        let units = low.addingReportingOverflow(high << 32)
-        guard !units.overflow else { return nil }
-        let bytes = units.partialValue.multipliedReportingOverflow(by: nvmeDataUnitBytes)
-        return bytes.overflow ? nil : bytes.partialValue
+        var value: UInt64 = 0
+        let ok = vrs_disk_nvme_bytes(low != nil ? 1 : 0, low ?? 0, high != nil ? 1 : 0, high ?? 0, &value)
+        return ok != 0 ? value : nil
     }
 
     static func celsius(fromSMARTTemperature raw: UInt64?) -> Double? {
-        guard let raw else { return nil }
-        let value = Double(raw)
-        if value > 150 {
-            let celsius = value - 273.15
-            return (-40...125).contains(celsius) ? celsius : nil
-        }
-        return (1...125).contains(value) ? value : nil
+        var value: Double = 0
+        let ok = vrs_disk_smart_celsius(raw != nil ? 1 : 0, raw ?? 0, &value)
+        return ok != 0 ? value : nil
     }
 
     static func healthPercent(fromPercentageUsed used: UInt64?) -> Int? {
-        guard let used else { return nil }
-        return max(0, min(100, 100 - Int(clamping: used)))
+        let value = vrs_disk_health_percent(used != nil ? 1 : 0, used ?? 0)
+        return value >= 0 ? Int(value) : nil
     }
 
     static func smartReading(status: String?, vendorKeys: [String: Any]?) -> DiskSMARTReading? {

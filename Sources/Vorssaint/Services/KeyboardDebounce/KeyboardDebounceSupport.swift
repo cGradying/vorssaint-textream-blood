@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Vorssaint
 
 import Foundation
+import VorssaintRustCore
 
 struct KeyboardDebounceConfig: Equatable {
     var enabled: Bool
@@ -82,51 +83,42 @@ struct KeyboardDebounceState {
             return false
         }
 
-        var keyState = sanitizedState(for: keyCode, timestamp: timestampNanoseconds)
-        defer {
-            keyState.lastEventTimestamp = timestampNanoseconds
-            stateByKey[keyCode] = keyState
-        }
-
-        guard event == .keyDown else {
-            if keyState.isDown {
-                keyState.isDown = false
-                keyState.lastAcceptedRelease = timestampNanoseconds
+        var keyState = stateByKey[keyCode] ?? KeyState()
+        var flags: (UInt8, UInt8, UInt8, UInt8, UInt8) = (
+            keyState.isDown ? 1 : 0,
+            keyState.lastAcceptedPress != nil ? 1 : 0,
+            keyState.lastAcceptedRelease != nil ? 1 : 0,
+            keyState.lastEventTimestamp != nil ? 1 : 0,
+            lastAcceptedKeyCode != nil ? 1 : 0
+        )
+        var u64s: (UInt64, UInt64, UInt64) = (
+            keyState.lastAcceptedPress ?? 0,
+            keyState.lastAcceptedRelease ?? 0,
+            keyState.lastEventTimestamp ?? 0
+        )
+        var lastKey: Int64 = lastAcceptedKeyCode ?? 0
+        let suppress = withUnsafeMutableBytes(of: &flags) { fp in
+            withUnsafeMutableBytes(of: &u64s) { up in
+                vrs_kb_eval_event(
+                    keyCode,
+                    isAutoRepeat ? 1 : 0,
+                    event == .keyDown ? 1 : 0,
+                    timestampNanoseconds,
+                    Int64(config.windowMs(for: keyCode)),
+                    1,
+                    fp.baseAddress!.assumingMemoryBound(to: UInt8.self),
+                    up.baseAddress!.assumingMemoryBound(to: UInt64.self),
+                    &lastKey
+                ) != 0
             }
-            return false
         }
-
-        guard !isAutoRepeat else {
-            keyState.isDown = true
-            return false
-        }
-
-        let window = UInt64(config.windowMs(for: keyCode)) * 1_000_000
-        guard window > 0 else {
-            keyState.isDown = true
-            keyState.lastAcceptedPress = timestampNanoseconds
-            lastAcceptedKeyCode = keyCode
-            return false
-        }
-
-        if keyState.isDown,
-           let press = keyState.lastAcceptedPress,
-           timestampNanoseconds >= press,
-           timestampNanoseconds - press < window {
-            return true
-        }
-
-        if let release = keyState.lastAcceptedRelease,
-           lastAcceptedKeyCode == keyCode,
-           timestampNanoseconds >= release,
-           timestampNanoseconds - release < window {
-            return true
-        }
-
-        keyState.isDown = true
-        keyState.lastAcceptedPress = timestampNanoseconds
-        lastAcceptedKeyCode = keyCode
-        return false
+        keyState.isDown = flags.0 != 0
+        keyState.lastAcceptedPress = flags.1 != 0 ? u64s.0 : nil
+        keyState.lastAcceptedRelease = flags.2 != 0 ? u64s.1 : nil
+        keyState.lastEventTimestamp = flags.3 != 0 ? u64s.2 : nil
+        lastAcceptedKeyCode = flags.4 != 0 ? lastKey : nil
+        stateByKey[keyCode] = keyState
+        return suppress
     }
 
     private mutating func sanitizedState(for keyCode: Int64,

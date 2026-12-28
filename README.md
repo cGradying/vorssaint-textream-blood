@@ -1,6 +1,7 @@
 > **Unofficial Personal Fork Notice:** This repository is a personal, unofficial modification of [`vorssaint/vorssaint-utils`](https://github.com/vorssaint/vorssaint-utils) (`v3.4.7`, GPL-3.0-or-later) that integrates:
 > - Core teleprompter features from [`f/textream`](https://github.com/f/textream) (`v1.8.0`, MIT — see `Resources/Textream-LICENSE.txt`, font `Resources/Fonts/OpenDyslexic-OFL.txt`).
-> - A unified pure-logic native core (`Sources/VorssaintBloodCore/`, 16 modules / 48 exports / 3,586 LOC) written in [`anomalyco/blood`](https://github.com/anomalyco/blood) (`v0.0.25`, MIT — see `Resources/Blood-LICENSE.txt` and `Sources/VorssaintBloodCore/README.md`).
+> - A unified pure-logic native core (`Sources/VorssaintBloodCore/`, 18 logic modules / 64 exports / 4,602 LOC) written in [`anomalyco/blood`](https://github.com/anomalyco/blood) (`v0.0.25`, MIT — see `Resources/Blood-LICENSE.txt` and `Sources/VorssaintBloodCore/README.md`).
+> - A zero-dependency native Rust core (`Sources/VorssaintRustCore/`, 9 modules / 31 `vrs_*` exports / 2,126 LOC, built automatically with Rust `1.97.1` — see `Sources/VorssaintRustCore/README.md`).
 >
 > Self-updates are disabled (`AppInfo.selfUpdatesDisabled = true`). Per [`TRADEMARKS.md`](TRADEMARKS.md), this fork is **not** official Vorssaint and is **not** endorsed by the Vorssaint maintainer.
 

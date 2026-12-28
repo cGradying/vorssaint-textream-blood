@@ -1,0 +1,4 @@
+module VorssaintRustCore {
+    header "include/vorssaint_rust_core.h"
+    export *
+}

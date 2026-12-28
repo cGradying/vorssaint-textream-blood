@@ -3,6 +3,7 @@
 
 import CoreGraphics
 import Foundation
+import VorssaintRustCore
 
 /// The maths behind the two effects that make a recording read as produced:
 /// a pointer that glides instead of jittering, and a picture that leans in
@@ -62,6 +63,31 @@ enum RecorderMotion {
         }
         guard samples.count > 1 else {
             return Array(repeating: first.point, count: count)
+        }
+        if duration.isFinite, duration >= 0, samples.count >= 2, count <= 1_000_000 {
+            let times = samples.map(\.time)
+            let xs = samples.map { Double($0.point.x) }
+            let ys = samples.map { Double($0.point.y) }
+            var outXs = [Double](repeating: 0, count: count)
+            var outYs = [Double](repeating: 0, count: count)
+            let written = times.withUnsafeBufferPointer { tp in
+                xs.withUnsafeBufferPointer { xp in
+                    ys.withUnsafeBufferPointer { yp in
+                        outXs.withUnsafeMutableBufferPointer { oxp in
+                            outYs.withUnsafeMutableBufferPointer { oyp in
+                                vrs_motion_resample_points(
+                                    tp.baseAddress, xp.baseAddress, yp.baseAddress,
+                                    samples.count, Int64(frameRate), duration,
+                                    oxp.baseAddress, oyp.baseAddress, count
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if written == count {
+                return (0..<count).map { CGPoint(x: outXs[$0], y: outYs[$0]) }
+            }
         }
         var result: [CGPoint] = []
         result.reserveCapacity(count)
@@ -163,6 +189,13 @@ enum RecorderMotion {
     /// middle of it.
     static func filtfilt(_ values: [Double], alpha: Double) -> [Double] {
         guard values.count > 1, alpha > 0, alpha < 1 else { return values }
+        var out = [Double](repeating: 0, count: values.count)
+        let ok = values.withUnsafeBufferPointer { vp in
+            out.withUnsafeMutableBufferPointer { op in
+                vrs_motion_filtfilt(vp.baseAddress, values.count, alpha, op.baseAddress)
+            }
+        }
+        if ok != 0 { return out }
         let padding = min(values.count, max(1, Int((3 / alpha).rounded())))
         var padded = Array(repeating: values[0], count: padding)
             + values
@@ -243,6 +276,40 @@ enum RecorderMotion {
                          clicks: [Click],
                          frameRate: Int) -> [CGPoint] {
         guard !clicks.isEmpty, smoothed.count == raw.count else { return smoothed }
+        let count = smoothed.count
+        let smXs = smoothed.map { Double($0.x) }
+        let smYs = smoothed.map { Double($0.y) }
+        let rawXs = raw.map { Double($0.x) }
+        let rawYs = raw.map { Double($0.y) }
+        let clickTimes = clicks.map(\.time)
+        let clickDowns: [UInt8] = clicks.map { $0.isDown ? 1 : 0 }
+        var outXs = [Double](repeating: 0, count: count)
+        var outYs = [Double](repeating: 0, count: count)
+        let ok = smXs.withUnsafeBufferPointer { sxp in
+            smYs.withUnsafeBufferPointer { syp in
+                rawXs.withUnsafeBufferPointer { rxp in
+                    rawYs.withUnsafeBufferPointer { ryp in
+                        clickTimes.withUnsafeBufferPointer { ctp in
+                            clickDowns.withUnsafeBufferPointer { cdp in
+                                outXs.withUnsafeMutableBufferPointer { oxp in
+                                    outYs.withUnsafeMutableBufferPointer { oyp in
+                                        vrs_motion_anchor_batch(
+                                            sxp.baseAddress, syp.baseAddress,
+                                            rxp.baseAddress, ryp.baseAddress, count,
+                                            ctp.baseAddress, cdp.baseAddress, clicks.count,
+                                            Int64(frameRate), oxp.baseAddress, oyp.baseAddress
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if ok != 0 {
+            return (0..<count).map { CGPoint(x: outXs[$0], y: outYs[$0]) }
+        }
         let step = 1.0 / Double(max(1, frameRate))
         var cursor = 0
         return smoothed.indices.map { index in
@@ -263,39 +330,26 @@ enum RecorderMotion {
     static let shakeReversals = 3
 
     static func isShaking(_ points: [CGPoint], around index: Int, frameRate: Int) -> Bool {
-        let span = max(2, Int((shakeWindow * Double(max(1, frameRate))).rounded()))
-        let lower = max(0, index - span / 2)
-        let upper = min(points.count - 1, index + span / 2)
-        guard upper - lower >= 3 else { return false }
-
-        var travel: Double = 0
-        var reversals = 0
-        var previousSign: Int = 0
-        for i in (lower + 1)...upper {
-            let dx = Double(points[i].x - points[i - 1].x)
-            let dy = Double(points[i].y - points[i - 1].y)
-            travel += (dx * dx + dy * dy).squareRoot()
-            let sign = dx > 0 ? 1 : (dx < 0 ? -1 : 0)
-            if sign != 0, previousSign != 0, sign != previousSign {
-                reversals += 1
+        guard points.count >= 4 else { return false }
+        let xs = points.map { Double($0.x) }
+        let ys = points.map { Double($0.y) }
+        return xs.withUnsafeBufferPointer { xp in
+            ys.withUnsafeBufferPointer { yp in
+                vrs_motion_is_shaking(xp.baseAddress, yp.baseAddress, points.count, Int64(index), Int64(frameRate)) != 0
             }
-            if sign != 0 { previousSign = sign }
         }
-        return travel > shakeDistance * 4 && reversals >= shakeReversals
     }
 
     // MARK: - Easing
 
     static func smoothstep(_ t: Double) -> Double {
-        let x = min(1, max(0, t))
-        return x * x * (3 - 2 * x)
+        vrs_motion_smoothstep(t)
     }
 
     /// Second derivative zero at both ends too. This is the one that reads as
     /// expensive, so it drives the zoom amount.
     static func smootherstep(_ t: Double) -> Double {
-        let x = min(1, max(0, t))
-        return x * x * x * (10 - 15 * x + 6 * x * x)
+        vrs_motion_smootherstep(t)
     }
 
     /// How solid something laid over the picture is at a moment, eased at both
@@ -305,13 +359,7 @@ enum RecorderMotion {
                                start: Double,
                                end: Double,
                                fade: Double) -> Double {
-        let duration = end - start
-        guard duration > 0, time >= start, time <= end else { return 0 }
-        let ramp = min(fade, duration / 2)
-        guard ramp > 0 else { return 1 }
-        if time < start + ramp { return smoothstep((time - start) / ramp) }
-        if time > end - ramp { return smoothstep((end - time) / ramp) }
-        return 1
+        vrs_motion_overlay_opacity(time, start, end, fade)
     }
 
     // MARK: - Zoom segments

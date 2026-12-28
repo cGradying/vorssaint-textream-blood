@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Vorssaint
 
 import Foundation
+import VorssaintRustCore
 
 /// The command bar calculator engine: tokenizes and evaluates arithmetic that
 /// mixes numbers and units. A value is a quantity in SI base units plus the
@@ -69,6 +70,23 @@ enum CommandBarExpressions {
     static func parse(_ input: String,
                       decimalSeparator: String,
                       groupingSeparator: String) -> Parsed? {
+        if decimalSeparator == ".", groupingSeparator != ".",
+           !input.isEmpty, input.utf8.count <= 120,
+           input.utf8.allSatisfy({ $0 < 0x80 }) {
+            var copy = input
+            var val: Double = 0
+            var closings: UInt32 = 0
+            let ok = copy.withUTF8 { ptr in
+                vrs_expr_eval_pure_math(ptr.baseAddress, ptr.count, &val, &closings)
+            }
+            if ok != 0 {
+                return Parsed(
+                    outcome: .value(Value(si: val, dims: .none, unit: nil, percentRaw: nil, hasNumber: true)),
+                    closingBrackets: String(repeating: ")", count: Int(closings)),
+                    isCalculation: true
+                )
+            }
+        }
         // Preserve valid cubic-foot expressions. Try explicit inch marks before
         // assuming an omitted mark or reading a division as fractional inches.
         for reading in CompactFeetReading.allCases {

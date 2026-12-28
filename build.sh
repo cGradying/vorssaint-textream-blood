@@ -234,6 +234,8 @@ GIF_CODEC_OBJECTS=(build/objects/recorder-gif-codec/RecorderGIFCodec.o
                    build/objects/recorder-gif-codec/cgif_raw.o)
 SPEECH_ALIGN_FLAGS=(-I Sources/VorssaintBloodCore)
 SPEECH_ALIGN_LIB=Sources/VorssaintBloodCore/libvorssaint_core.a
+RUST_CORE_FLAGS=(-I Sources/VorssaintRustCore)
+RUST_CORE_LIB=Sources/VorssaintRustCore/libvorssaint_rust_core.a
 if [[ "$SDK" == "$PINNED_SDK" ]]; then
     # Swift 6.4 can read the SDK 26 interfaces when given their compiler version.
     SDK_COMPAT_FLAGS=(-Xfrontend -interface-compiler-version -Xfrontend 6.3.2)
@@ -302,6 +304,36 @@ if [[ -n "$BLOOD_BIN" ]]; then
             cd Sources/VorssaintBloodCore
             "$BLOOD_BIN" build vorssaint_core --release --emit staticlib --opt 3 --rt-prefix vcore \
                 --emit-header include/vorssaint_core.h -o libvorssaint_core.a
+        )
+    fi
+fi
+
+# Rebuild the Rust core static library when Cargo is installed and sources or
+# Cargo.toml are newer than the local archive. libvorssaint_rust_core.a is
+# gitignored so large Rust std archive objects stay out of Git history.
+CARGO_BIN="${CARGO_BIN:-$(command -v cargo 2>/dev/null || true)}"
+if [[ -z "$CARGO_BIN" && -x "$HOME/.cargo/bin/cargo" ]]; then
+    CARGO_BIN="$HOME/.cargo/bin/cargo"
+fi
+if [[ -n "$CARGO_BIN" ]]; then
+    needs_rust_rebuild=0
+    if [[ ! -f "$RUST_CORE_LIB" ]]; then
+        needs_rust_rebuild=1
+    else
+        for rf in Sources/VorssaintRustCore/Cargo.toml Sources/VorssaintRustCore/src/*.rs; do
+            if [[ "$rf" -nt "$RUST_CORE_LIB" ]]; then
+                needs_rust_rebuild=1
+                break
+            fi
+        done
+    fi
+    if (( needs_rust_rebuild )); then
+        echo "▸ Building VorssaintRustCore static library with $("$CARGO_BIN" --version)…"
+        (
+            cd Sources/VorssaintRustCore
+            MACOSX_DEPLOYMENT_TARGET=14.0 RUSTFLAGS="-C embed-bitcode=no" \
+                "$CARGO_BIN" build --release --offline
+            cp target/release/libvorssaint_rust_core.a libvorssaint_rust_core.a
         )
     fi
 fi
@@ -684,8 +716,8 @@ if (( TEST )); then
         -module-name VorssaintTests -output-file-map "$TEST_OUTPUT_FILE_MAP" \
         -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" \
         "${VM_STATISTICS_COMPAT_FLAGS[@]}" "${HID_EVENT_SYSTEM_FLAGS[@]}" \
-        "${CORE_AUDIO_TAP_FLAGS[@]}" "${GIF_CODEC_FLAGS[@]}" "${SPEECH_ALIGN_FLAGS[@]}" \
-        "${TEST_SOURCES[@]}" "${GIF_CODEC_OBJECTS[@]}" "$SPEECH_ALIGN_LIB" -o build/metrics-tests
+        "${CORE_AUDIO_TAP_FLAGS[@]}" "${GIF_CODEC_FLAGS[@]}" "${SPEECH_ALIGN_FLAGS[@]}" "${RUST_CORE_FLAGS[@]}" \
+        "${TEST_SOURCES[@]}" "${GIF_CODEC_OBJECTS[@]}" "$SPEECH_ALIGN_LIB" "$RUST_CORE_LIB" -o build/metrics-tests
     test_status=0
     ./build/metrics-tests "${TEST_ARGS[@]}" || test_status=$?
     if (( ${#TEST_ARGS} == 0 )); then
@@ -718,9 +750,9 @@ write_swift_output_file_map "$APP_OUTPUT_FILE_MAP" "$APP_OBJECT_DIR" "${APP_SOUR
 swiftc "${APP_OPTIMIZATION_FLAGS[@]}" -incremental -enable-batch-mode -j "$(sysctl -n hw.logicalcpu)" \
     -output-file-map "$APP_OUTPUT_FILE_MAP" \
     -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" "${VM_STATISTICS_COMPAT_FLAGS[@]}" "${HID_EVENT_SYSTEM_FLAGS[@]}" \
-    "${CORE_AUDIO_TAP_FLAGS[@]}" "${GIF_CODEC_FLAGS[@]}" "${SPEECH_ALIGN_FLAGS[@]}" \
+    "${CORE_AUDIO_TAP_FLAGS[@]}" "${GIF_CODEC_FLAGS[@]}" "${SPEECH_ALIGN_FLAGS[@]}" "${RUST_CORE_FLAGS[@]}" \
     "${BUILD_VARIANT_FLAGS[@]}" \
-    "${APP_SOURCES[@]}" "${GIF_CODEC_OBJECTS[@]}" "$SPEECH_ALIGN_LIB" -o "build/$EXECUTABLE"
+    "${APP_SOURCES[@]}" "${GIF_CODEC_OBJECTS[@]}" "$SPEECH_ALIGN_LIB" "$RUST_CORE_LIB" -o "build/$EXECUTABLE"
 xcrun dyld_info -imports "build/$EXECUTABLE" | awk -f Tests/AudioTapImports.awk
 
 echo "▸ Compiling Finder New File extension…"

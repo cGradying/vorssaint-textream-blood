@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Vorssaint
 
 import Foundation
+import VorssaintRustCore
 
 /// Everything the app update check decides, with no file system, no network
 /// and no processes: version comparison, which findings are real, how the
@@ -178,6 +179,10 @@ enum AppUpdatesSupport {
     /// has no number to compare, so it can never be reported honestly as an
     /// update and is left out instead of nagging forever.
     static func isUncomparable(_ version: String) -> Bool {
+        if version.utf8.allSatisfy({ $0 < 0x80 }) {
+            var copy = version
+            return copy.withUTF8 { p in vrs_appupd_is_uncomparable(p.baseAddress, p.count) != 0 }
+        }
         let value = versionCore(version).lowercased()
         return value.isEmpty || value == "latest"
     }
@@ -187,6 +192,16 @@ enum AppUpdatesSupport {
     /// do not lie. A shorter version only loses when the extra parts are not
     /// all zero, so "1.2" and "1.2.0" are the same release.
     static func compare(_ lhs: String, _ rhs: String) -> ComparisonResult {
+        if lhs.utf8.allSatisfy({ $0 < 0x80 }), rhs.utf8.allSatisfy({ $0 < 0x80 }) {
+            var lCopy = lhs
+            var rCopy = rhs
+            let cmp = lCopy.withUTF8 { lp in
+                rCopy.withUTF8 { rp in
+                    vrs_appupd_compare(lp.baseAddress, lp.count, rp.baseAddress, rp.count)
+                }
+            }
+            return cmp < 0 ? .orderedAscending : (cmp > 0 ? .orderedDescending : .orderedSame)
+        }
         let left = parts(of: lhs)
         let right = parts(of: rhs)
         for index in 0..<max(left.count, right.count) {
@@ -199,7 +214,16 @@ enum AppUpdatesSupport {
     }
 
     static func isNewer(_ candidate: String, than installed: String) -> Bool {
-        compare(versionCore(candidate), versionCore(installed)) == .orderedDescending
+        if candidate.utf8.allSatisfy({ $0 < 0x80 }), installed.utf8.allSatisfy({ $0 < 0x80 }) {
+            var cCopy = candidate
+            var iCopy = installed
+            return cCopy.withUTF8 { cp in
+                iCopy.withUTF8 { ip in
+                    vrs_appupd_is_newer(cp.baseAddress, cp.count, ip.baseAddress, ip.count) != 0
+                }
+            }
+        }
+        return compare(versionCore(candidate), versionCore(installed)) == .orderedDescending
     }
 
     private static func parts(of version: String) -> [String] {
