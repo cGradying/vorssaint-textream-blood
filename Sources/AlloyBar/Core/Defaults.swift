@@ -746,7 +746,7 @@ enum DefaultsKey {
     static let screenshotClipboardShortcutEnabled = "screenshotClipboardShortcutEnabled"
     static let screenshotClipboardShortcut = "screenshotClipboardShortcut"
     static let screenshotFreeze = "screenshotFreeze"
-    static let screenshotHideVorssaintWindows = "screenshotHideVorssaintWindows"
+    static let screenshotHideAlloyBarWindows = "screenshotHideAlloyBarWindows"
     static let screenshotSaveFolder = "screenshotSaveFolder"
     static let screenshotSaveSubfolder = "screenshotSaveSubfolder"
     static let screenshotFileNamePattern = "screenshotFileNamePattern"
@@ -2022,7 +2022,7 @@ enum Defaults {
         DefaultsKey.screenshotClipboardShortcutEnabled: false,
         DefaultsKey.screenshotClipboardShortcut: GlobalShortcut.screenshotClipboardDefault.storageValue,
         DefaultsKey.screenshotFreeze: true,
-        DefaultsKey.screenshotHideVorssaintWindows: true,
+        DefaultsKey.screenshotHideAlloyBarWindows: true,
         DefaultsKey.screenshotSaveFolder: "",
         DefaultsKey.screenshotSaveSubfolder: "",
         DefaultsKey.screenshotFileNamePattern: "",
@@ -2126,6 +2126,7 @@ enum Defaults {
     ]
 
     static func register(in defaults: UserDefaults = .standard) {
+        migrateLegacyBrandKeys(in: defaults)
         migrateClipboardSensitiveTextOptIn(in: defaults)
         migrateNotchAgentsOptIn(in: defaults)
         migrateExistingNotchDefaults(in: defaults)
@@ -2174,6 +2175,34 @@ enum Defaults {
     /// Keep the implicit on choice of an existing island profile. A new
     /// profile leaves the key unsaved so explicitly installing Agents can
     /// enable it; the marker prevents a later launch from changing that choice.
+    /// One-time migration from legacy Vorssaint preference and status-item
+    /// autosave keys to AlloyBar keys, keeping saved settings and icon order.
+    static func migrateLegacyBrandKeys(in defaults: UserDefaults,
+                                       domainName: String? = Bundle.main.bundleIdentifier) {
+        let oldHide = "screenshotHideVorssaintWindows"
+        if defaults.object(forKey: DefaultsKey.screenshotHideAlloyBarWindows) == nil,
+           let saved = defaults.object(forKey: oldHide) {
+            defaults.set(saved, forKey: DefaultsKey.screenshotHideAlloyBarWindows)
+            defaults.removeObject(forKey: oldHide)
+        }
+        guard let domainName, let domain = defaults.persistentDomain(forName: domainName) else { return }
+        let renames = [
+            ("VorssaintMenuBarItem", "AlloyBarMenuBarItem"),
+            ("VorssaintMetric", "AlloyBarMetric"),
+            ("VorssaintClipboardPreview", "AlloyBarClipboardPreview"),
+        ]
+        for (key, value) in domain where key.hasPrefix("NSStatusItem ") {
+            for (oldToken, newToken) in renames where key.contains(oldToken) {
+                let migrated = key.replacingOccurrences(of: oldToken, with: newToken)
+                if domain[migrated] == nil {
+                    defaults.set(value, forKey: migrated)
+                }
+                defaults.removeObject(forKey: key)
+                break
+            }
+        }
+    }
+
     static func migrateNotchAgentsOptIn(in defaults: UserDefaults,
                                        domainName: String? = Bundle.main.bundleIdentifier) {
         guard let domainName else { return }

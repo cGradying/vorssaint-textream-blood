@@ -106,6 +106,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         // build, or retire a leftover old-named bundle. Returns true when we are
         // quitting to relaunch under the new name, so skip the rest of startup.
         if BundleMigration.run() { return }
+        // Migrate legacy Teleprompter script storage immediately at startup.
+        TeleprompterService.migrateLegacyStoreIfNeeded()
 
         DispatchQueue.global(qos: .utility).async {
             RecorderGIFWorkspace.sweep()

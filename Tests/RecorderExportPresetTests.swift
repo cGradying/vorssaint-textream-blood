@@ -98,7 +98,7 @@ enum RecorderExportPresetTests {
                      "Fast gives each frame it keeps half as many bits again")
         // Only the export knows both rates, and the settings give the extra
         // bits only when it hands them the one the recording was captured at.
-        let exporter = ((try? String(contentsOfFile: "Sources/Vorssaint/Services/Recorder/RecorderExporter.swift",
+        let exporter = ((try? String(contentsOfFile: "Sources/AlloyBar/Services/Recorder/RecorderExporter.swift",
                                      encoding: .utf8)) ?? "").filter { !$0.isWhitespace }
         suite.expect(exporter.contains("frameRate:outputFrameRate,capturedFrameRate:frameRate,"
                                            + "quality:document.resolvedQuality"),
@@ -262,8 +262,8 @@ enum RecorderExportPresetTests {
             }
         }
         // Both places a preset is picked list every one of them that way.
-        for path in ["Sources/Vorssaint/UI/Recorder/RecorderExportFormatControl.swift",
-                     "Sources/Vorssaint/UI/Settings/ScreenRecorderSettings.swift"] {
+        for path in ["Sources/AlloyBar/UI/Recorder/RecorderExportFormatControl.swift",
+                     "Sources/AlloyBar/UI/Settings/ScreenRecorderSettings.swift"] {
             let source = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
             let listed = source.contains("ForEach(RecorderSupport.Quality.allCases, id: \\.rawValue) { quality in\n")
                 && source.contains("Text(strings.qualityChoice(quality)).tag(quality.rawValue)")
@@ -271,7 +271,7 @@ enum RecorderExportPresetTests {
         }
         // Settings reads the stored value directly, so it is the one place a
         // value this version does not know could show as nothing picked.
-        let settings = (try? String(contentsOfFile: "Sources/Vorssaint/UI/Settings/ScreenRecorderSettings.swift",
+        let settings = (try? String(contentsOfFile: "Sources/AlloyBar/UI/Settings/ScreenRecorderSettings.swift",
                                     encoding: .utf8)) ?? ""
         suite.expect(settings.contains("get: { RecorderSupport.sanitizedQuality(qualityRaw).rawValue }")
                 && !settings.contains("selection: $qualityRaw"),

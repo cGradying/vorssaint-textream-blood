@@ -201,13 +201,13 @@ enum ScreenshotSupport {
     static func unifiedCapturePolicy(for tool: ScreenCaptureTool,
                                      screenshotFreeze: Bool,
                                      screenshotIncludePointer: Bool,
-                                     screenshotHideVorssaintWindows: Bool)
+                                     screenshotHideAlloyBarWindows: Bool)
         -> UnifiedCapturePolicy {
         UnifiedCapturePolicy(
             freeze: tool == .scrolling ? false : tool == .screenshot ? screenshotFreeze : true,
             includePointer: tool == .screenshot && screenshotIncludePointer,
-            hideVorssaintWindows: tool != .recording && screenshotHideVorssaintWindows,
-            keepsContentWindowsOut: tool == .recording || screenshotHideVorssaintWindows,
+            hideVorssaintWindows: tool != .recording && screenshotHideAlloyBarWindows,
+            keepsContentWindowsOut: tool == .recording || screenshotHideAlloyBarWindows,
             usesGeometry: tool == .recording || tool == .scrolling)
     }
 

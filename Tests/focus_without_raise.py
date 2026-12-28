@@ -30,7 +30,7 @@ import tempfile
 
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
-SERVICES = "Sources/Vorssaint/Services/"
+SERVICES = "Sources/AlloyBar/Services/"
 
 
 def production_source():

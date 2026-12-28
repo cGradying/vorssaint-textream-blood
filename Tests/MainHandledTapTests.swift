@@ -420,7 +420,7 @@ enum MainHandledTapTests {
         suite.expect(same(relay.receive(fresh, proxy: nil, type: .keyDown, event: key), key),
                      "a retired cleaning lock lets input through")
         main.drain()
-        let source = (try? String(contentsOfFile: "Sources/Vorssaint/Services/CleaningMode/CleaningModeManager.swift",
+        let source = (try? String(contentsOfFile: "Sources/AlloyBar/Services/CleaningMode/CleaningModeManager.swift",
                                   encoding: .utf8)) ?? ""
         suite.expect(source.contains("stallPolicy: policy") && source.contains("self.stallPolicy === policy"),
                      "the installed cleaning tap owns its delay policy and ignores stale unlocks")

@@ -30,7 +30,7 @@ enum ScreenshotSelectionRefreshContract {
     }
     enum DefaultsKey {
         static let screenshotFreeze = "freeze", screenshotIncludePointer = "pointer",
-            screenshotHideVorssaintWindows = "hide"
+            screenshotHideAlloyBarWindows = "hide"
     }
     struct ReviewDefaults {
         static var current = ReviewDefaults()
@@ -190,7 +190,7 @@ enum ScreenshotSelectionRefreshContract {
             let p = ScreenshotSupport.unifiedCapturePolicy(
                 for: tool, screenshotFreeze: d.bool(forKey: "freeze"),
                 screenshotIncludePointer: d.bool(forKey: "pointer"),
-                screenshotHideVorssaintWindows: d.bool(forKey: "hide"))
+                screenshotHideAlloyBarWindows: d.bool(forKey: "hide"))
             capturePolicy = p
             freeze = p.freeze
             includePointer = p.includePointer

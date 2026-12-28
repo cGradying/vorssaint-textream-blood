@@ -311,8 +311,8 @@ final class ScreenshotSelectionController {
                 for: activeTool,
                 screenshotFreeze: defaults.bool(forKey: DefaultsKey.screenshotFreeze),
                 screenshotIncludePointer: defaults.bool(forKey: DefaultsKey.screenshotIncludePointer),
-                screenshotHideVorssaintWindows: defaults.bool(
-                    forKey: DefaultsKey.screenshotHideVorssaintWindows))
+                screenshotHideAlloyBarWindows: defaults.bool(
+                    forKey: DefaultsKey.screenshotHideAlloyBarWindows))
             if !nextPolicy.sharesSource(with: capturePolicy) {
                 adoptCapturePolicy(nextPolicy)
             }

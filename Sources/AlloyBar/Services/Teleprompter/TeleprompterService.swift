@@ -267,14 +267,19 @@ final class TeleprompterService: ObservableObject {
 
     // MARK: - Persistence
 
+    static func migrateLegacyStoreIfNeeded() {
+        let fm = FileManager.default
+        let dst = storeURL
+        let src = legacyStoreURL
+        guard !fm.fileExists(atPath: dst.path), fm.fileExists(atPath: src.path) else { return }
+        try? fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? fm.copyItem(at: src, to: dst)
+    }
+
     private func load() {
         isLoading = true
         defer { isLoading = false }
-        let fm = FileManager.default
-        if !fm.fileExists(atPath: Self.storeURL.path), fm.fileExists(atPath: Self.legacyStoreURL.path) {
-            try? fm.createDirectory(at: Self.storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? fm.copyItem(at: Self.legacyStoreURL, to: Self.storeURL)
-        }
+        Self.migrateLegacyStoreIfNeeded()
         guard let data = try? Data(contentsOf: Self.storeURL),
               let stored = try? JSONDecoder().decode(TeleprompterStoredDocument.self, from: data),
               !stored.pages.isEmpty else {

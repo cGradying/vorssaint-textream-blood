@@ -47,7 +47,7 @@ final class ScreenshotService: ObservableObject {
     private let scrollingRegionGuide = CaptureRegionGuide()
 
     private var hideVorssaintWindows: Bool {
-        UserDefaults.standard.bool(forKey: DefaultsKey.screenshotHideVorssaintWindows)
+        UserDefaults.standard.bool(forKey: DefaultsKey.screenshotHideAlloyBarWindows)
     }
 
     /// The surfaces that make up the act of capturing. The quick preview is

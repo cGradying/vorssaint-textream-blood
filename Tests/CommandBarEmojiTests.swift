@@ -680,7 +680,7 @@ enum EmojiGridContract {
 
         suite.run("emoji grid wiring") {
             let service = (try? String(
-                contentsOfFile: "Sources/Vorssaint/Services/CommandBar/CommandBarService.swift",
+                contentsOfFile: "Sources/AlloyBar/Services/CommandBar/CommandBarService.swift",
                 encoding: .utf8)) ?? ""
             let sync = (service.components(separatedBy: "func syncEmojiShortcut(").last ?? "")
                 .components(separatedBy: "\n    func ").first ?? ""
@@ -703,12 +703,12 @@ enum EmojiGridContract {
                              "\(start) reaches the same vertical step as the other key of its pair")
             }
             let settings = (try? String(
-                contentsOfFile: "Sources/Vorssaint/UI/Settings/CommandBarSettings.swift",
+                contentsOfFile: "Sources/AlloyBar/UI/Settings/CommandBarSettings.swift",
                 encoding: .utf8)) ?? ""
             suite.expect(settings.contains("acknowledgeEmojiShortcutSwitchOff"),
                          "Settings can retire the switched-off reason when the person acts")
             let view = (try? String(
-                contentsOfFile: "Sources/Vorssaint/UI/CommandBar/CommandBarView.swift",
+                contentsOfFile: "Sources/AlloyBar/UI/CommandBar/CommandBarView.swift",
                 encoding: .utf8)) ?? ""
             suite.expect(view.components(separatedBy: "private func emojiTile(").last?
                     .components(separatedBy: "private var rowsList").first?
