@@ -865,23 +865,41 @@ final class ScreenshotService: ObservableObject {
         let name = saved?.lastPathComponent
             ?? ScreenshotSupport.fileName(prefix: strings.fileNamePrefix, date: Date())
         autoShelfTasks[token] = Task { @MainActor [weak self] in
-            let work = Task.detached(priority: .userInitiated) { () -> Data? in
-                guard !Task.isCancelled else { return nil }
-                if let saved { return try? Data(contentsOf: saved) }
-                guard let export = Self.flatten(capture, downscaleTo1x: downscale),
-                      !Task.isCancelled else { return nil }
-                return ScreenshotRenderer.pngData(from: export.image, scale: export.scale)
-            }
-            let png = await withTaskCancellationHandler {
-                await work.value
-            } onCancel: {
-                work.cancel()
+            let item: UUID?
+            if let saved {
+                // APFS clonefile off the main thread avoids reading the whole PNG back into RAM and rewriting it.
+                item = await ShelfService.shared.shelveCopiedFile(from: saved, named: name)
+            } else {
+                let work = Task.detached(priority: .userInitiated) { () -> Data? in
+                    guard !Task.isCancelled else { return nil }
+                    guard let export = Self.flatten(capture, downscaleTo1x: downscale),
+                          !Task.isCancelled else { return nil }
+                    return ScreenshotRenderer.pngData(from: export.image, scale: export.scale)
+                }
+                let png = await withTaskCancellationHandler {
+                    await work.value
+                } onCancel: {
+                    work.cancel()
+                }
+                guard let self else { return }
+                self.autoShelfTasks[token] = nil
+                guard !Task.isCancelled, AppFeature.screenshot.isAvailable,
+                      ScreenshotSupport.addsCapturesToShelf() else { return }
+                item = png.flatMap { ShelfService.shared.shelveGeneratedFile($0, named: name) }
+                guard let item else {
+                    NSSound.beep()
+                    return
+                }
+                if self.latestCaptureToken == token {
+                    self.autoShelvedItem = (token, item)
+                }
+                return
             }
             guard let self else { return }
             self.autoShelfTasks[token] = nil
             guard !Task.isCancelled, AppFeature.screenshot.isAvailable,
                   ScreenshotSupport.addsCapturesToShelf() else { return }
-            guard let png, let item = ShelfService.shared.shelveGeneratedFile(png, named: name) else {
+            guard let item else {
                 NSSound.beep()
                 return
             }

@@ -6,6 +6,7 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Darwin
 import Foundation
+import VorssaintBloodCore
 
 /// The actions that share the screen-selection surface. Availability is read
 /// when the chooser opens, so an uninstalled feature never leaves a dead mode
@@ -999,10 +1000,23 @@ enum ScreenshotSupport {
         func sum(in rect: CGRect) -> Int {
             let area = rect.integral.intersection(CGRect(x: 0, y: 0, width: width, height: height))
             guard !area.isNull, !area.isEmpty else { return 0 }
+            let x0 = Int(area.minX), y0 = Int(area.minY), x1 = Int(area.maxX), y1 = Int(area.maxY)
+            if x0 >= 0, y0 >= 0, x1 >= x0, y1 >= y0 {
+                let res = alpha.withUnsafeBufferPointer { ap in
+                    vcore_img_alpha_sum(
+                        ap.baseAddress, ap.count,
+                        UInt64(width), UInt64(height),
+                        UInt64(x0), UInt64(y0), UInt64(x1), UInt64(y1)
+                    )
+                }
+                if vcore_last_trap_code() == 0 {
+                    return Int(res)
+                }
+            }
             var total = 0
-            for row in Int(area.minY)..<Int(area.maxY) {
+            for row in y0..<y1 {
                 let start = row * width
-                for column in Int(area.minX)..<Int(area.maxX) { total += Int(alpha[start + column]) }
+                for column in x0..<x1 { total += Int(alpha[start + column]) }
             }
             return total
         }

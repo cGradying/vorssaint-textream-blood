@@ -1809,42 +1809,68 @@ final class ScreenshotEditorController: NSObject, NSWindowDelegate {
     }
 
     func save() {
-        guard let export = model.exportImage(),
-              let file = ScreenshotImageFile.encode(export, preferredFormat: sourceFormat)
-        else { return }
+        guard let export = model.exportImage() else { return }
+        let preferredFormat = sourceFormat
+        let strings = self.strings
+        let format = ScreenshotImageFile.resolvedFormat(for: export, preferredFormat: preferredFormat)
         let (url, consumedNumber) = ScreenshotService.saveDestination(
-            strings: strings, fileExtension: file.format.fileExtension)
-        do {
-            try file.data.write(to: url, options: .atomic)
-            ScreenshotSupport.markAsScreenCapture(url)
-            model.markExported()
-            QuickToolHUD.show(icon: "camera.viewfinder",
-                              message: String(format: strings.savedHUDFormat,
-                                              url.deletingLastPathComponent().lastPathComponent))
-            window?.close()
-        } catch {
-            if let consumedNumber {
-                ScreenshotService.rewindNumberSequence(toReuse: consumedNumber)
+            strings: strings, fileExtension: format.fileExtension)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let file = ScreenshotImageFile.encode(export, preferredFormat: format) else {
+                DispatchQueue.main.async {
+                    if let consumedNumber {
+                        ScreenshotService.rewindNumberSequence(toReuse: consumedNumber)
+                    }
+                    NSSound.beep()
+                }
+                return
             }
-            NSSound.beep()
+            do {
+                try file.data.write(to: url, options: .atomic)
+                ScreenshotSupport.markAsScreenCapture(url)
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.model.markExported()
+                    QuickToolHUD.show(icon: "camera.viewfinder",
+                                      message: String(format: strings.savedHUDFormat,
+                                                      url.deletingLastPathComponent().lastPathComponent))
+                    self.window?.close()
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    if let consumedNumber {
+                        ScreenshotService.rewindNumberSequence(toReuse: consumedNumber)
+                    }
+                    NSSound.beep()
+                }
+            }
         }
     }
 
     func saveAs() {
-        guard let window, let export = model.exportImage(),
-              let file = ScreenshotImageFile.encode(export, preferredFormat: sourceFormat) else { return }
+        guard let window, let export = model.exportImage() else { return }
+        let targetFormat = ScreenshotImageFile.resolvedFormat(for: export, preferredFormat: sourceFormat)
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [file.format.contentType]
+        panel.allowedContentTypes = [targetFormat.contentType]
         panel.nameFieldStringValue = ScreenshotSupport.fileName(
-            prefix: strings.fileNamePrefix, date: Date(), fileExtension: file.format.fileExtension)
+            prefix: strings.fileNamePrefix, date: Date(), fileExtension: targetFormat.fileExtension)
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
-            do {
-                try file.data.write(to: url, options: .atomic)
-                self.model.markExported()
-                self.window?.close()
-            } catch {
-                NSSound.beep()
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let file = ScreenshotImageFile.encode(export, preferredFormat: targetFormat) else {
+                    DispatchQueue.main.async { NSSound.beep() }
+                    return
+                }
+                do {
+                    try file.data.write(to: url, options: .atomic)
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        self.model.markExported()
+                        self.window?.close()
+                    }
+                } catch {
+                    DispatchQueue.main.async { NSSound.beep() }
+                }
             }
         }
     }

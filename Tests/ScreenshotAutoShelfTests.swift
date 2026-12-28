@@ -108,6 +108,11 @@ enum ScreenshotAutoShelfTests {
             return id
         }
 
+        func shelveCopiedFile(from source: URL, named name: String) async -> UUID? {
+            guard accepts, let data = try? Data(contentsOf: source) else { return nil }
+            return shelveGeneratedFile(data, named: name)
+        }
+
         func removeItem(_ id: UUID) {
             removed.append(id)
             items[id] = nil

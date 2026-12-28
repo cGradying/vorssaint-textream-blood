@@ -1195,14 +1195,16 @@ final class AppUninstaller: ObservableObject {
         if !isDir.boolValue { return fileSize(url) }
 
         var total: Int64 = 0
+        let keys: Set<URLResourceKey> = [.isSymbolicLinkKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
         if let enumerator = fm.enumerator(at: url,
-                                          includingPropertiesForKeys: [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey],
+                                          includingPropertiesForKeys: Array(keys),
                                           options: [], errorHandler: nil) {
             for case let item as URL in enumerator {
-                if UninstallerSupport.isSymbolicLink(item) {
+                guard let values = try? item.resourceValues(forKeys: keys),
+                      values.isSymbolicLink != true else {
                     continue
                 }
-                total += fileSize(item)
+                total += Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
             }
         }
         return total

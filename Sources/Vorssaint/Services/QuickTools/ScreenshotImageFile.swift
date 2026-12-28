@@ -4,21 +4,34 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import VorssaintBloodCore
 
 /// One payload and extension for every editor file output; clipboard images stay PNG/TIFF.
 struct ScreenshotImageFile {
     let data: Data
     let format: MediaImageFormat
 
+    private static let supportedIdentifiers: Set<String> = Set(
+        CGImageDestinationCopyTypeIdentifiers() as? [String] ?? []
+    )
+
+    static func resolvedFormat(for export: ScreenshotRenderer.Export,
+                               preferredFormat: MediaImageFormat) -> MediaImageFormat {
+        if [.jpeg, .heic].contains(preferredFormat),
+           supportedIdentifiers.contains(preferredFormat.contentType.identifier),
+           !hasTransparency(export.image) {
+            return preferredFormat
+        }
+        return .png
+    }
+
     static func encode(_ export: ScreenshotRenderer.Export,
                        preferredFormat: MediaImageFormat) -> ScreenshotImageFile? {
-        let supported = CGImageDestinationCopyTypeIdentifiers() as? [String] ?? []
-        if [.jpeg, .heic].contains(preferredFormat),
-           supported.contains(preferredFormat.contentType.identifier),
-           !hasTransparency(export.image) {
+        let targetFormat = resolvedFormat(for: export, preferredFormat: preferredFormat)
+        if targetFormat != .png {
             let data = NSMutableData()
             if let destination = CGImageDestinationCreateWithData(
-                data, preferredFormat.contentType.identifier as CFString, 1, nil) {
+                data, targetFormat.contentType.identifier as CFString, 1, nil) {
                 let properties = [
                     kCGImageDestinationLossyCompressionQuality: 1.0,
                     kCGImagePropertyDPIWidth: Double(export.scale) * 72,
@@ -26,7 +39,7 @@ struct ScreenshotImageFile {
                 ] as CFDictionary
                 CGImageDestinationAddImage(destination, export.image, properties)
                 if CGImageDestinationFinalize(destination) {
-                    return ScreenshotImageFile(data: data as Data, format: preferredFormat)
+                    return ScreenshotImageFile(data: data as Data, format: targetFormat)
                 }
             }
         }
@@ -40,6 +53,7 @@ struct ScreenshotImageFile {
         default: break
         }
         guard image.bitsPerComponent == 8, image.bitsPerPixel == 32,
+              image.height > 0,
               let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data),
               image.bytesPerRow <= CFDataGetLength(data) / image.height else { return true }
         var offset: Int
@@ -51,6 +65,17 @@ struct ScreenshotImageFile {
         let order = image.bitmapInfo.intersection(.byteOrderMask)
         if order == .byteOrder32Little { offset = 3 - offset }
         else if order != .byteOrderDefault && order != .byteOrder32Big { return true }
+        let res = vcore_img_has_transparency_rgba32(
+            bytes,
+            CFDataGetLength(data),
+            UInt64(image.width),
+            UInt64(image.height),
+            UInt64(image.bytesPerRow),
+            UInt64(offset)
+        )
+        if vcore_last_trap_code() == 0 {
+            return res != 0
+        }
         for row in 0..<image.height {
             for column in 0..<image.width {
                 if bytes[row * image.bytesPerRow + column * 4 + offset] != 255 { return true }

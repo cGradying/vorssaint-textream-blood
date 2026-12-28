@@ -4,6 +4,7 @@
 import AppKit
 import Carbon.HIToolbox
 import Combine
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -1919,6 +1920,41 @@ final class ShelfService: ObservableObject {
         return item.id
     }
 
+    /// Clones an already-saved file into the shelf's private store off the main
+    /// thread via APFS copy-on-write (falling back to copy on cross-volume or
+    /// non-APFS destinations), avoiding reading the file back into memory.
+    func shelveCopiedFile(from source: URL, named name: String) async -> UUID? {
+        guard AppFeature.shelf.isAvailable,
+              UserDefaults.standard.bool(forKey: DefaultsKey.shelfEnabled),
+              ShelfPersistenceSupport.canAdd(existingLeaves: itemCount, newLeaves: 1),
+              !name.isEmpty, name != ".", name != "..", !name.contains("/") else { return nil }
+        let store = Self.storeDirectory ?? tempDir
+        let destination = await Task.detached(priority: .userInitiated) { () -> URL? in
+            let directory = store.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            guard PrivateFileStore.createDirectory(at: directory) else { return nil }
+            let dst = directory.appendingPathComponent(name)
+            do {
+                try ShelfFilePromiseTransfer.cloneOrCopy(from: source, to: dst)
+                return dst
+            } catch {
+                try? FileManager.default.removeItem(at: directory)
+                return nil
+            }
+        }.value
+        guard let destination else { return nil }
+        guard AppFeature.shelf.isAvailable,
+              UserDefaults.standard.bool(forKey: DefaultsKey.shelfEnabled) else {
+            ShelfFilePromiseTransfer.discard([destination], in: store)
+            return nil
+        }
+        let item = fileItem(for: .init(shelving: destination), deferImageThumbnail: true)
+        guard append(item) else {
+            ShelfFilePromiseTransfer.discard([destination], in: store)
+            return nil
+        }
+        return item.id
+    }
+
     /// The pasteboard representation used when dragging an item out of the shelf.
     func pasteboardWriter(for item: Item) -> NSPasteboardWriting {
         switch item.payload {
@@ -2034,6 +2070,16 @@ final class ShelfService: ObservableObject {
         let icon = ImageThumbnailer.thumbnail(for: image, pointSize: Self.contentThumbnailPointSize)
             ?? symbol("photo")
         if let png = autoreleasepool(invoking: { () -> Data? in
+            if let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                let data = NSMutableData()
+                if let destination = CGImageDestinationCreateWithData(
+                    data, UTType.png.identifier as CFString, 1, nil) {
+                    CGImageDestinationAddImage(destination, cgImage, nil)
+                    if CGImageDestinationFinalize(destination) {
+                        return data as Data
+                    }
+                }
+            }
             guard let tiff = image.tiffRepresentation,
                   let rep = NSBitmapImageRep(data: tiff) else { return nil }
             return rep.representation(using: .png, properties: [:])

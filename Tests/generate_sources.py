@@ -395,7 +395,7 @@ def main():
     # Mixing real sleeps with a frozen clock would hang the capture loop.
     if scrolling.count("ProcessInfo.processInfo.systemUptime") != 4 or scrolling.count("Task.sleep(nanoseconds:") != 1:
         raise ValueError("Expected the scrolling capture clock reads and sample delay")
-    write("ScrollingCaptureLoop.swift", "import AppKit\nimport CoreGraphics\n"
+    write("ScrollingCaptureLoop.swift", "import AppKit\nimport CoreGraphics\nimport VorssaintBloodCore\n"
           + "extension ScreenshotScrollingCaptureTests {\n"
           + declaration("Sources/Vorssaint/Services/QuickTools/ScreenshotAutomaticScroller.swift",
                         "final class ScreenshotAutomaticScroller:").replace("event.post(tap:", "Desktop.record(event, tap:")

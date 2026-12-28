@@ -53,27 +53,52 @@ uint8_t *RecorderGIFCodecEncode(const uint8_t *pixels, const uint8_t *previous,
     for (uint32_t y = 0; y < height; ++y) {
         const uint8_t *row = pixels + (size_t)y * width;
         const uint8_t *old = previous ? previous + (size_t)y * width : NULL;
+        // Fast-validate row bounds in one linear pass (auto-vectorizable).
         for (uint32_t x = 0; x < width; ++x) {
             if (row[x] >= colors || row[x] == transparent) return NULL;
-            if (old && row[x] != old[x]) {
-                if (x < left) left = x;
-                if (x > right) right = x;
-                if (y < top) top = y;
-                bottom = y;
-            }
         }
+        if (!old || memcmp(row, old, width) == 0) continue;
+        uint32_t x = 0;
+        while (x + 8 <= width) {
+            uint64_t a, b;
+            memcpy(&a, row + x, 8);
+            memcpy(&b, old + x, 8);
+            if (a != b) break;
+            x += 8;
+        }
+        while (x < width && row[x] == old[x]) ++x;
+        uint32_t xr = width;
+        while (xr >= x + 8) {
+            uint64_t a, b;
+            memcpy(&a, row + xr - 8, 8);
+            memcpy(&b, old + xr - 8, 8);
+            if (a != b) break;
+            xr -= 8;
+        }
+        while (xr > x && row[xr - 1] == old[xr - 1]) --xr;
+        if (x < left) left = x;
+        if (xr - 1 > right) right = xr - 1;
+        if (y < top) top = y;
+        bottom = y;
     }
     // An identical frame is a transparent 1x1 update, retaining its delay.
-    if (left == width) left = top = right = bottom = 0;
+    uint8_t identical = (left == width);
+    if (identical) left = top = right = bottom = 0;
     uint32_t rectWidth = right - left + 1, rectHeight = bottom - top + 1;
     uint8_t *rectangle = malloc((size_t)rectWidth * rectHeight);
     if (!rectangle) return NULL;
-    for (uint32_t y = top; y <= bottom; ++y) {
-        const uint8_t *row = pixels + (size_t)y * width;
-        const uint8_t *old = previous ? previous + (size_t)y * width : NULL;
-        for (uint32_t x = left; x <= right; ++x) {
-            rectangle[(size_t)(y - top) * rectWidth + x - left] =
-                old && row[x] == old[x] ? transparent : row[x];
+    if (identical) {
+        rectangle[0] = transparent;
+    } else if (!previous) {
+        memcpy(rectangle, pixels, pixelCount);
+    } else {
+        for (uint32_t y = top; y <= bottom; ++y) {
+            const uint8_t *row = pixels + (size_t)y * width + left;
+            const uint8_t *old = previous + (size_t)y * width + left;
+            uint8_t *dst = rectangle + (size_t)(y - top) * rectWidth;
+            for (uint32_t x = 0; x < rectWidth; ++x) {
+                dst[x] = (row[x] == old[x]) ? transparent : row[x];
+            }
         }
     }
     uint8_t table[768] = {0};

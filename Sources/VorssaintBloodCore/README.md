@@ -4,9 +4,9 @@ Pure-logic hot-path kernels written in [Blood `v0.0.25`](https://github.com/anom
 
 ## Architecture
 
-- **16 logic modules + `package.blood`** (`3,586` LOC)
-- **48 `@export("vcore_*")` C-ABI entry points**
-- **22 Swift integration sites** — every call site checks `vcore_last_trap_code() == 0` and falls back to the original Swift implementation on traps, non-ASCII text, multi-scalar graphemes (e.g. ZWJ emoji, NFD combining sequences), buffer truncation, or edge-case Unicode ordering.
+- **17 logic modules + `package.blood`** (`4,259` LOC)
+- **57 `@export("vcore_*")` C-ABI entry points**
+- **26 Swift integration sites** — every call site checks `vcore_last_trap_code() == 0` and falls back to the original Swift implementation on traps, non-ASCII text, multi-scalar graphemes (e.g. ZWJ emoji, NFD combining sequences), buffer truncation, or edge-case Unicode ordering.
 - **No external dependencies or dynamic runtime** — built statically with `--release --emit staticlib --opt 3 --rt-prefix vcore`.
 
 ## Modules
@@ -29,6 +29,7 @@ Pure-logic hot-path kernels written in [Blood `v0.0.25`](https://github.com/anom
 | `calc.blood` | `vcore_calc_looks_like_date_or_time`, `vcore_calc_expr_without_equals`, `vcore_calc_fraction_digits`, `vcore_calc_feet_and_inches`, `vcore_calc_significant_rounded` | `CommandBarCalculator.swift` |
 | `scratchpad.blood` | `vcore_scratchpad_sanitized_text_size`, `vcore_scratchpad_sanitized_opacity`, `vcore_scratchpad_line_starts`, `vcore_scratchpad_task_marker`, `vcore_scratchpad_task_box_at` | `ScratchpadSupport.swift` |
 | `system_gates.blood` | `vcore_battery_remaining_seconds`, `vcore_battery_formatted_parts`, `vcore_sustained_alert_step`, `vcore_notch_artwork_tint`, `vcore_url_escape_unreserved` | `BatteryTimeSupport.swift`, `SustainedAlertGate.swift`, `NotchMusicSupport.swift`, `CommandBarLinks.swift` |
+| `image_ops.blood` | `vcore_img_has_transparency_rgba32`, `vcore_img_alpha_bbox`, `vcore_img_alpha_sum`, `vcore_img_erase_blend_rgba` *(plus unwired `vcore_img_scramble_rgba`, `vcore_scroll_*`)* | `ScreenshotImageFile.swift`, `ScreenshotScrollingCapture.swift`, `ScreenshotRenderer.swift`, `ScreenshotSupport.swift` |
 
 ## Build & Verify
 

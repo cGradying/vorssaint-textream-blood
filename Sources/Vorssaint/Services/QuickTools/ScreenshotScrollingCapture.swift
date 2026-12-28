@@ -3,6 +3,7 @@
 
 import AppKit
 import CoreGraphics
+import VorssaintBloodCore
 
 /// Watches a selected region while the person scrolls it, then joins only
 /// overlaps that can be identified confidently. Pixel polling also handles
@@ -370,21 +371,40 @@ enum ScreenshotScrollingCapture {
             return true
         }
         guard drawn else { return nil }
-        var top = 0, bottom = height, left = 0, right = width
-        while top < bottom && alpha[(top * width)..<((top + 1) * width)].allSatisfy({ $0 == 0 }) {
-            top += 1
+        var rect = [UInt64](repeating: 0, count: 4)
+        let bboxFound = alpha.withUnsafeBufferPointer { ap in
+            rect.withUnsafeMutableBufferPointer { rp in
+                vcore_img_alpha_bbox(ap.baseAddress, ap.count, UInt64(width), UInt64(height), rp.baseAddress, rp.count)
+            }
         }
-        while bottom > top && alpha[((bottom - 1) * width)..<(bottom * width)].allSatisfy({ $0 == 0 }) {
-            bottom -= 1
+        let top: Int
+        let bottom: Int
+        let left: Int
+        let right: Int
+        if vcore_last_trap_code() == 0 {
+            guard bboxFound != 0 else { return nil }
+            top = Int(rect[0])
+            bottom = Int(rect[1])
+            left = Int(rect[2])
+            right = Int(rect[3])
+        } else {
+            var t = 0, b = height, l = 0, r = width
+            while t < b && alpha[(t * width)..<((t + 1) * width)].allSatisfy({ $0 == 0 }) {
+                t += 1
+            }
+            while b > t && alpha[((b - 1) * width)..<(b * width)].allSatisfy({ $0 == 0 }) {
+                b -= 1
+            }
+            guard t < b else { return nil }
+            while l < r && (t..<b).allSatisfy({ alpha[$0 * width + l] == 0 }) {
+                l += 1
+            }
+            while r > l && (t..<b).allSatisfy({ alpha[$0 * width + r - 1] == 0 }) {
+                r -= 1
+            }
+            guard l < r else { return nil }
+            top = t; bottom = b; left = l; right = r
         }
-        guard top < bottom else { return nil }
-        while left < right && (top..<bottom).allSatisfy({ alpha[$0 * width + left] == 0 }) {
-            left += 1
-        }
-        while right > left && (top..<bottom).allSatisfy({ alpha[$0 * width + right - 1] == 0 }) {
-            right -= 1
-        }
-        guard left < right else { return nil }
         if top == 0 && bottom == height && left == 0 && right == width { return image }
         return image.cropping(to: CGRect(x: left, y: top, width: right - left, height: bottom - top))
     }

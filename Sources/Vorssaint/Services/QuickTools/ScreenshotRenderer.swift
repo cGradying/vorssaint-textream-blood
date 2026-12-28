@@ -5,6 +5,7 @@ import AppKit
 import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
+import VorssaintBloodCore
 
 /// Draws annotations into a CGContext. The editor canvas and the exporter
 /// share this code, so what is on screen is exactly what leaves the app.
@@ -727,21 +728,39 @@ enum ScreenshotRenderer {
         let rightWeights = weights(.right, xs.map { width - $0 })
 
         var bytes = [UInt8](repeating: 0, count: columns * rows * 4)
-        for row in 0..<rows {
-            for column in 0..<columns {
-                let sum = topWeights[row] + bottomWeights[row] + leftWeights[column] + rightWeights[column]
-                var color: [Float] = [0, 0, 0, 0]
-                for channel in 0..<4 {
-                    color[channel] = (topWeights[row] * top[column * 4 + channel]
-                        + bottomWeights[row] * bottom[column * 4 + channel]
-                        + leftWeights[column] * left[row * 4 + channel]
-                        + rightWeights[column] * right[row * 4 + channel]) / sum
-                }
-                let offset = (row * columns + column) * 4
-                let alpha = min(255, max(0, color[3].rounded()))
-                bytes[offset + 3] = UInt8(alpha)
-                for channel in 0..<3 {
-                    bytes[offset + channel] = UInt8(min(alpha, max(0, color[channel].rounded())))
+        let blended = bytes.withUnsafeMutableBufferPointer { ob in
+            vcore_img_erase_blend_rgba(
+                top, top.count,
+                bottom, bottom.count,
+                left, left.count,
+                right, right.count,
+                topWeights, topWeights.count,
+                bottomWeights, bottomWeights.count,
+                leftWeights, leftWeights.count,
+                rightWeights, rightWeights.count,
+                UInt64(columns),
+                UInt64(rows),
+                ob.baseAddress,
+                ob.count
+            )
+        }
+        if vcore_last_trap_code() != 0 || blended == 0 {
+            for row in 0..<rows {
+                for column in 0..<columns {
+                    let sum = topWeights[row] + bottomWeights[row] + leftWeights[column] + rightWeights[column]
+                    var color: [Float] = [0, 0, 0, 0]
+                    for channel in 0..<4 {
+                        color[channel] = (topWeights[row] * top[column * 4 + channel]
+                            + bottomWeights[row] * bottom[column * 4 + channel]
+                            + leftWeights[column] * left[row * 4 + channel]
+                            + rightWeights[column] * right[row * 4 + channel]) / sum
+                    }
+                    let offset = (row * columns + column) * 4
+                    let alpha = min(255, max(0, color[3].rounded()))
+                    bytes[offset + 3] = UInt8(alpha)
+                    for channel in 0..<3 {
+                        bytes[offset + channel] = UInt8(min(alpha, max(0, color[channel].rounded())))
+                    }
                 }
             }
         }

@@ -790,7 +790,7 @@ final class RecorderExporter {
                 try writer.finish()
             }
             if cancelled.isCancelled { return .cancelled }
-            try FileManager.default.copyItem(at: workspace.fileURL, to: destination)
+            try RecorderTakeStore.cloneOrCopy(from: workspace.fileURL, to: destination)
             return nil
         }
 

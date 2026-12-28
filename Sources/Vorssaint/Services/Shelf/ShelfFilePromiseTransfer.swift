@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Vorssaint
 
 import AppKit
+import Darwin
 
 /// Copies each file inside AppKit's coordinated reader, before exposing it to
 /// the shelf. Cancellation stops our copies, not the sending application's
@@ -225,12 +226,27 @@ final class ShelfFilePromiseTransfer {
         }
         let destination = directory.appendingPathComponent(source.lastPathComponent)
         do {
-            try manager.copyItem(at: source, to: destination)
+            try Self.cloneOrCopy(from: source, to: destination, manager: manager)
             return destination
         } catch {
             try? manager.removeItem(at: directory)
             throw error
         }
+    }
+
+    /// Creates an instant APFS copy-on-write clone when possible (zero extra
+    /// data blocks, microseconds even for multi-GB files), falling back to a
+    /// standard `FileManager` copy on cross-volume or non-APFS destinations.
+    static func cloneOrCopy(from source: URL, to destination: URL,
+                            manager: FileManager = .default) throws {
+        let cloned = source.withUnsafeFileSystemRepresentation { src in
+            destination.withUnsafeFileSystemRepresentation { dst in
+                guard let src, let dst else { return Int32(-1) }
+                return clonefile(src, dst, 0)
+            }
+        }
+        if cloned == 0 { return }
+        try manager.copyItem(at: source, to: destination)
     }
 
     /// Only removes the private, UUID-named parent we created for this file.
