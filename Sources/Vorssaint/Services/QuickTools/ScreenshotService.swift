@@ -382,11 +382,11 @@ final class ScreenshotService: ObservableObject {
         NotchService.shared.reactMascot(.flash, patience: 1)
         preview?.close()
         cancelPendingAutoCopy()
-        RecentCaptureService.shared.recordScreenshot(capture)
         let defaults = UserDefaults.standard
         let autoCopyEnabled = defaults.bool(forKey: DefaultsKey.screenshotCopyToClipboard)
         let defaultAction = ScreenshotDefaultAction.current
         if defaultAction == .edit {
+            RecentCaptureService.shared.recordScreenshot(capture)
             if ScreenshotSupport.shouldRunBackgroundAutoCopy(
                 autoCopyEnabled: autoCopyEnabled,
                 defaultAction: defaultAction) {
@@ -399,6 +399,8 @@ final class ScreenshotService: ObservableObject {
         }
         let pasteboardChangeCount = NSPasteboard.general.changeCount
         let result = runDefaultAction(defaultAction, capture: capture)
+        // Reuse the saved PNG via APFS clonefile so Recent Captures never encodes it twice.
+        RecentCaptureService.shared.recordScreenshot(capture, savedFile: result.saved?.url)
         if ScreenshotSupport.shouldRunBackgroundAutoCopy(
             autoCopyEnabled: autoCopyEnabled,
             defaultAction: defaultAction,
@@ -954,24 +956,20 @@ final class ScreenshotService: ObservableObject {
     }
 
     private func saveDirect(_ capture: ScreenshotSelectionController.Capture) -> SaveOutcome? {
-        guard let export = flatten(capture),
-              let data = ScreenshotRenderer.pngData(from: export.image, scale: export.scale)
-        else { return nil }
+        guard let export = flatten(capture) else { return nil }
         let (url, consumedNumber) = Self.saveDestination(strings: strings)
-        do {
-            try data.write(to: url, options: .atomic)
-            ScreenshotSupport.markAsScreenCapture(url)
-            QuickToolHUD.show(icon: "camera.viewfinder",
-                              message: String(format: strings.savedHUDFormat,
-                                              url.deletingLastPathComponent().lastPathComponent))
-            return SaveOutcome(url: url, consumedNumber: consumedNumber)
-        } catch {
+        guard ScreenshotRenderer.writePNG(from: export.image, scale: export.scale, to: url) else {
             if let consumedNumber {
                 Self.rewindNumberSequence(toReuse: consumedNumber)
             }
             NSSound.beep()
             return nil
         }
+        ScreenshotSupport.markAsScreenCapture(url)
+        QuickToolHUD.show(icon: "camera.viewfinder",
+                          message: String(format: strings.savedHUDFormat,
+                                          url.deletingLastPathComponent().lastPathComponent))
+        return SaveOutcome(url: url, consumedNumber: consumedNumber)
     }
 
     /// The copy half is reported honestly: when the pasteboard write fails

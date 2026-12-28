@@ -167,27 +167,12 @@ final class RecorderTakeStore: @unchecked Sendable {
         else { return false }
 
         do {
-            try Self.cloneOrCopy(from: sourceURL, to: take.videoURL, manager: manager)
+            try FileClone.cloneOrCopy(from: sourceURL, to: take.videoURL, manager: manager)
             return true
         } catch {
             try? manager.removeItem(at: take.videoURL)
             return false
         }
-    }
-
-    /// Creates an instant APFS copy-on-write clone when possible (zero extra
-    /// data blocks, microseconds even for multi-GB recordings), falling back to
-    /// `FileManager.copyItem` on cross-volume or non-APFS destinations.
-    static func cloneOrCopy(from source: URL, to destination: URL,
-                            manager: FileManager = .default) throws {
-        let cloned = source.withUnsafeFileSystemRepresentation { src in
-            destination.withUnsafeFileSystemRepresentation { dst in
-                guard let src, let dst else { return Int32(-1) }
-                return clonefile(src, dst, 0)
-            }
-        }
-        if cloned == 0 { return }
-        try manager.copyItem(at: source, to: destination)
     }
 
     static func canImport(fileSize: Int64, availableBytes: Int64) -> Bool {
@@ -217,7 +202,7 @@ final class RecorderTakeStore: @unchecked Sendable {
             // Never recreate a take that closed while this import was queued.
             try manager.createDirectory(at: folder, withIntermediateDirectories: false,
                                         attributes: [.posixPermissions: 0o700])
-            try Self.cloneOrCopy(from: sourceURL, to: destination, manager: manager)
+            try FileClone.cloneOrCopy(from: sourceURL, to: destination, manager: manager)
             try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
             guard MediaSupport.imageThumbnail(at: destination, maxPixel: 1) != nil else {
                 try? manager.removeItem(at: folder)
@@ -264,7 +249,7 @@ final class RecorderTakeStore: @unchecked Sendable {
     /// Turns a finished take into the file the person keeps. The take stays
     /// intact if either step fails, so the editor can still recover it.
     func saveDirectly(_ take: Take, to destination: URL) throws {
-        try Self.cloneOrCopy(from: take.videoURL, to: destination, manager: manager)
+        try FileClone.cloneOrCopy(from: take.videoURL, to: destination, manager: manager)
         do {
             try manager.removeItem(at: take.folder)
         } catch {
@@ -304,7 +289,7 @@ final class RecorderTakeStore: @unchecked Sendable {
                                     attributes: [.posixPermissions: 0o700])
         defer { try? manager.removeItem(at: stagingFolder) }
         let staged = stagingFolder.appendingPathComponent(destination.lastPathComponent)
-        try Self.cloneOrCopy(from: take.videoURL, to: staged, manager: manager)
+        try FileClone.cloneOrCopy(from: take.videoURL, to: staged, manager: manager)
         // Same-volume publication never clobbers an item that appeared after
         // the caller picked its destination.
         guard renamex_np(staged.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {

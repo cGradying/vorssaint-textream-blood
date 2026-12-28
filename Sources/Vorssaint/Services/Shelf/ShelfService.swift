@@ -1934,7 +1934,7 @@ final class ShelfService: ObservableObject {
             guard PrivateFileStore.createDirectory(at: directory) else { return nil }
             let dst = directory.appendingPathComponent(name)
             do {
-                try ShelfFilePromiseTransfer.cloneOrCopy(from: source, to: dst)
+                try FileClone.cloneOrCopy(from: source, to: dst)
                 return dst
             } catch {
                 try? FileManager.default.removeItem(at: directory)

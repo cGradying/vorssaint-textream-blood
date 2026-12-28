@@ -64,7 +64,8 @@ struct ScratchpadStore {
         let url = directoryURL.appendingPathComponent("Scratchpad.json")
         guard PrivateFileStore.createDirectory(at: directoryURL),
               PrivateFileStore.write(data, to: url),
-              (try? Data(contentsOf: url)) == data else { return false }
+              let mapped = try? Data(contentsOf: url, options: .mappedIfSafe),
+              mapped.count == data.count, mapped == data else { return false }
         lastSavedDocument = document
         return true
     }

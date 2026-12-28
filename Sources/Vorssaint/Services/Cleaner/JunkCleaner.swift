@@ -170,38 +170,70 @@ final class JunkCleaner: ObservableObject {
             // A path claimed by the leftover scan must not reappear under
             // caches or logs: one path, one row, one decision.
             var claimed = Set<String>()
-            let categories: [(CleanerSupport.Category, () -> [Item])] = [
-                (.leftovers, {
-                    let found = Self.scanLeftovers(installedApps: installedApps, audioPluginIDs: audioPluginIDs)
-                    claimed.formUnion(found.map { $0.url.standardizedFileURL.path })
-                    return found
-                }),
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.scanToken == token else { return }
+                self.scanningCategory = .leftovers
+            }
+            let leftovers = Self.scanLeftovers(installedApps: installedApps, audioPluginIDs: audioPluginIDs)
+            claimed.formUnion(leftovers.map { $0.url.standardizedFileURL.path })
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.scanToken == token else { return }
+                self.items.append(contentsOf: leftovers)
+            }
+            guard !cancellation.isCancelled else { return }
+
+            let claimedSnapshot = claimed
+            let concurrent: [(CleanerSupport.Category, () -> [Item])] = [
                 (.loginItems, { Self.scanOrphanedLaunchPlists(installed: installedApps.union(audioPluginIDs)) }),
-                (.caches, { Self.scanCaches(excluding: claimed, audioPluginIDs: audioPluginIDs) }),
-                (.logs, { Self.scanLogs(excluding: claimed) }),
+                (.caches, { Self.scanCaches(excluding: claimedSnapshot, audioPluginIDs: audioPluginIDs) }),
+                (.logs, { Self.scanLogs(excluding: claimedSnapshot) }),
                 (.developer, { Self.scanDeveloperJunk() }),
                 (.trash, { Self.scanTrash() }),
                 (.deviceBackups, { Self.scanDeviceBackups() }),
             ] + (screenshots.map { search in
                 [(.screenshots, { Self.scanScreenshots(in: search.folders, days: search.days) })]
             } ?? [])
-            for (category, run) in categories {
-                guard !cancellation.isCancelled else { return }
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.scanToken == token else { return }
-                    self.scanningCategory = category
-                }
-                let found = run()
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.scanToken == token else { return }
-                    self.items.append(contentsOf: found)
+
+            let workerQueue = DispatchQueue.global(qos: .userInitiated)
+            let stateLock = NSLock()
+            var remaining = concurrent.count
+            for (category, run) in concurrent {
+                workerQueue.async {
+                    var shouldFinish = false
+                    defer {
+                        stateLock.lock()
+                        remaining -= 1
+                        shouldFinish = (remaining == 0)
+                        stateLock.unlock()
+                        if shouldFinish, !cancellation.isCancelled {
+                            DispatchQueue.main.async { [weak self] in
+                                guard let self, self.scanToken == token else { return }
+                                self.scanCancellation = nil
+                                self.scanningCategory = nil
+                                self.phase = .results
+                            }
+                        }
+                    }
+                    guard !cancellation.isCancelled else { return }
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.scanToken == token else { return }
+                        self.scanningCategory = category
+                    }
+                    let found = run()
+                    guard !cancellation.isCancelled else { return }
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.scanToken == token else { return }
+                        self.items.append(contentsOf: found)
+                    }
                 }
             }
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.scanToken == token else { return }
-                self.scanCancellation = nil
-                self.scanningCategory = nil
-                self.phase = .results
+            if concurrent.isEmpty, !cancellation.isCancelled {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.scanToken == token else { return }
+                    self.scanCancellation = nil
+                    self.scanningCategory = nil
+                    self.phase = .results
+                }
             }
         }
     }
@@ -424,7 +456,7 @@ final class JunkCleaner: ObservableObject {
         for root in roots {
             guard let enumerator = FileManager.default.enumerator(
                 at: URL(fileURLWithPath: root, isDirectory: true),
-                includingPropertiesForKeys: nil,
+                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
                 options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
             for case let url as URL in enumerator {
                 guard extensions.contains(url.pathExtension.lowercased()),
@@ -837,24 +869,7 @@ final class JunkCleaner: ObservableObject {
     }
 
     private static func directorySize(of url: URL, fm: FileManager) -> Int64 {
-        if UninstallerSupport.isSymbolicLink(url) { return 0 }
-        var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { return 0 }
-        if !isDir.boolValue { return fileSize(url) }
-        var total: Int64 = 0
-        let keys: Set<URLResourceKey> = [.isSymbolicLinkKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
-        if let enumerator = fm.enumerator(at: url,
-                                          includingPropertiesForKeys: Array(keys),
-                                          options: [], errorHandler: nil) {
-            for case let item as URL in enumerator {
-                guard let values = try? item.resourceValues(forKeys: keys),
-                      values.isSymbolicLink != true else {
-                    continue
-                }
-                total += Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
-            }
-        }
-        return total
+        FileClone.directoryAllocatedSize(at: url)
     }
 
     private static func fileSize(_ url: URL) -> Int64 {

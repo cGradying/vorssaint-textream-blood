@@ -1213,6 +1213,36 @@ enum ScreenshotRenderer {
         return data as Data
     }
 
+    /// Streams PNG directly to a sibling temp file via ImageIO and atomically
+    /// renames it into place, avoiding buffering a multi-MB `NSMutableData` in RAM.
+    static func writePNG(from image: CGImage, scale: CGFloat, to url: URL) -> Bool {
+        let tempURL = url.deletingLastPathComponent()
+            .appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+        guard let destination = CGImageDestinationCreateWithURL(
+            tempURL as CFURL, UTType.png.identifier as CFString, 1, nil)
+        else { return false }
+        let properties = [
+            kCGImagePropertyDPIWidth: Double(scale) * 72,
+            kCGImagePropertyDPIHeight: Double(scale) * 72,
+        ] as CFDictionary
+        CGImageDestinationAddImage(destination, image, properties)
+        guard CGImageDestinationFinalize(destination) else {
+            try? FileManager.default.removeItem(at: tempURL)
+            return false
+        }
+        let renamed = tempURL.withUnsafeFileSystemRepresentation { src in
+            url.withUnsafeFileSystemRepresentation { dst in
+                guard let src, let dst else { return Int32(-1) }
+                return rename(src, dst)
+            }
+        }
+        guard renamed == 0 else {
+            try? FileManager.default.removeItem(at: tempURL)
+            return false
+        }
+        return true
+    }
+
     /// TIFF for the pasteboard with the same density as the PNG: the point
     /// size is what the TIFF stores as its resolution, so a paste lands at
     /// the capture's on-screen size.

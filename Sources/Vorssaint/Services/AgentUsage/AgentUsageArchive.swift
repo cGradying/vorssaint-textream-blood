@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Vorssaint
 
 import Foundation
+import VorssaintBloodCore
 
 /// The counters read so far and where reading stopped in each log, kept in
 /// the app's own cache folder so a launch reads only what the agents wrote
@@ -186,7 +187,14 @@ enum AgentUsageArchive {
     private static func checksum(_ parts: [UInt8]...) -> UInt64 {
         var hash: UInt64 = 0xCBF2_9CE4_8422_2325
         for part in parts {
-            for byte in part { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01B3 }
+            let next = part.withUnsafeBufferPointer { bp in
+                vcore_fnv1a_update(hash, bp.baseAddress, bp.count)
+            }
+            if vcore_last_trap_code() == 0 {
+                hash = next
+            } else {
+                for byte in part { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01B3 }
+            }
         }
         return hash
     }

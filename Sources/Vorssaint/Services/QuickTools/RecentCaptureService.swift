@@ -228,7 +228,9 @@ final class RecentCaptureService: ObservableObject {
         }
     }
 
-    func recordScreenshot(_ capture: ScreenshotSelectionController.Capture) {
+    func recordScreenshot(_ capture: ScreenshotSelectionController.Capture,
+                          preencodedPNG: Data? = nil,
+                          savedFile: URL? = nil) {
         let id = UUID()
         let screenshotName = "\(id.uuidString).png"
         let thumbnailName = "\(id.uuidString)-thumbnail.png"
@@ -251,20 +253,29 @@ final class RecentCaptureService: ObservableObject {
             guard let self, let root = self.root else { return }
             guard self.store.loadIfNeeded() else { return }
             do {
-                guard let full = ScreenshotRenderer.pngData(from: image, scale: scale),
-                      let smallImage = Self.thumbnail(from: image),
+                let screenshotURL = root.appendingPathComponent(screenshotName)
+                guard let smallImage = Self.thumbnail(from: image),
                       let small = ScreenshotRenderer.pngData(from: smallImage, scale: 1)
                 else { return }
-                try RecentCaptureStore.write(full, to: root.appendingPathComponent(screenshotName))
+                let digestData: Data
+                if let savedFile {
+                    // Instant APFS clone avoids re-encoding a second full-res PNG.
+                    try FileClone.cloneOrCopy(from: savedFile, to: screenshotURL, manager: self.manager)
+                    digestData = try Data(contentsOf: savedFile, options: .mappedIfSafe)
+                } else {
+                    guard let full = preencodedPNG ?? ScreenshotRenderer.pngData(from: image, scale: scale) else { return }
+                    try RecentCaptureStore.write(full, to: screenshotURL)
+                    digestData = full
+                }
                 do {
                     try RecentCaptureStore.write(small, to: root.appendingPathComponent(thumbnailName))
                 } catch {
-                    try? self.manager.removeItem(at: root.appendingPathComponent(screenshotName))
+                    try? self.manager.removeItem(at: screenshotURL)
                     try? self.manager.removeItem(at: root.appendingPathComponent(thumbnailName))
                     throw error
                 }
                 var stored = entry
-                stored.screenshotDigest = Data(SHA256.hash(data: full))
+                stored.screenshotDigest = Data(SHA256.hash(data: digestData))
                 self.prepend(stored)
             } catch {
                 return

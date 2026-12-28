@@ -4,9 +4,9 @@ Pure-logic hot-path kernels written in [Blood `v0.0.25`](https://github.com/anom
 
 ## Architecture
 
-- **17 logic modules + `package.blood`** (`4,259` LOC)
-- **57 `@export("vcore_*")` C-ABI entry points**
-- **26 Swift integration sites** — every call site checks `vcore_last_trap_code() == 0` and falls back to the original Swift implementation on traps, non-ASCII text, multi-scalar graphemes (e.g. ZWJ emoji, NFD combining sequences), buffer truncation, or edge-case Unicode ordering.
+- **18 logic modules + `package.blood`** (`4,602` LOC)
+- **64 `@export("vcore_*")` C-ABI entry points**
+- **28 Swift integration sites** — every call site checks `vcore_last_trap_code() == 0` and falls back to the original Swift implementation on traps, non-ASCII text, multi-scalar graphemes (e.g. ZWJ emoji, NFD combining sequences), buffer truncation, or edge-case Unicode ordering.
 - **No external dependencies or dynamic runtime** — built statically with `--release --emit staticlib --opt 3 --rt-prefix vcore`.
 
 ## Modules
@@ -30,6 +30,7 @@ Pure-logic hot-path kernels written in [Blood `v0.0.25`](https://github.com/anom
 | `scratchpad.blood` | `vcore_scratchpad_sanitized_text_size`, `vcore_scratchpad_sanitized_opacity`, `vcore_scratchpad_line_starts`, `vcore_scratchpad_task_marker`, `vcore_scratchpad_task_box_at` | `ScratchpadSupport.swift` |
 | `system_gates.blood` | `vcore_battery_remaining_seconds`, `vcore_battery_formatted_parts`, `vcore_sustained_alert_step`, `vcore_notch_artwork_tint`, `vcore_url_escape_unreserved` | `BatteryTimeSupport.swift`, `SustainedAlertGate.swift`, `NotchMusicSupport.swift`, `CommandBarLinks.swift` |
 | `image_ops.blood` | `vcore_img_has_transparency_rgba32`, `vcore_img_alpha_bbox`, `vcore_img_alpha_sum`, `vcore_img_erase_blend_rgba` *(plus unwired `vcore_img_scramble_rgba`, `vcore_scroll_*`)* | `ScreenshotImageFile.swift`, `ScreenshotScrollingCapture.swift`, `ScreenshotRenderer.swift`, `ScreenshotSupport.swift` |
+| `heavy_data.blood` | `vcore_fnv1a_update`, `vcore_cleaner_looks_like_bundle_id`, `vcore_cleaner_is_team_id`, `vcore_cleaner_is_protected_bundle_id`, `vcore_cleaner_contains_uuid`, `vcore_cleaner_is_owned_batch`, `vcore_cleaner_shares_vendor_batch` | `AgentUsageArchive.swift`, `CleanerSupport.swift` |
 
 ## Build & Verify
 

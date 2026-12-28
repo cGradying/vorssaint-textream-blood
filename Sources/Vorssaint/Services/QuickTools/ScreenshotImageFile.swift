@@ -25,6 +25,47 @@ struct ScreenshotImageFile {
         return .png
     }
 
+    /// Streams encoded image bytes straight to a sibling temp file via ImageIO
+    /// and atomically replaces `url`, avoiding buffering multi-MB exports in RAM.
+    /// Returns the actual format written (`.png` if lossy encoding falls back).
+    static func write(_ export: ScreenshotRenderer.Export,
+                      preferredFormat: MediaImageFormat,
+                      to url: URL) -> (format: MediaImageFormat, finalURL: URL)? {
+        let targetFormat = resolvedFormat(for: export, preferredFormat: preferredFormat)
+        if targetFormat != .png {
+            let tempURL = url.deletingLastPathComponent()
+                .appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+            if let destination = CGImageDestinationCreateWithURL(
+                tempURL as CFURL, targetFormat.contentType.identifier as CFString, 1, nil) {
+                let properties = [
+                    kCGImageDestinationLossyCompressionQuality: 1.0,
+                    kCGImagePropertyDPIWidth: Double(export.scale) * 72,
+                    kCGImagePropertyDPIHeight: Double(export.scale) * 72
+                ] as CFDictionary
+                CGImageDestinationAddImage(destination, export.image, properties)
+                if CGImageDestinationFinalize(destination) {
+                    let renamed = tempURL.withUnsafeFileSystemRepresentation { src in
+                        url.withUnsafeFileSystemRepresentation { dst in
+                            guard let src, let dst else { return Int32(-1) }
+                            return rename(src, dst)
+                        }
+                    }
+                    if renamed == 0 {
+                        return (targetFormat, url)
+                    }
+                }
+                try? FileManager.default.removeItem(at: tempURL)
+            }
+        }
+        let pngURL = url.pathExtension.lowercased() == MediaImageFormat.png.fileExtension
+            ? url
+            : url.deletingPathExtension().appendingPathExtension(MediaImageFormat.png.fileExtension)
+        guard ScreenshotRenderer.writePNG(from: export.image, scale: export.scale, to: pngURL) else {
+            return nil
+        }
+        return (.png, pngURL)
+    }
+
     static func encode(_ export: ScreenshotRenderer.Export,
                        preferredFormat: MediaImageFormat) -> ScreenshotImageFile? {
         let targetFormat = resolvedFormat(for: export, preferredFormat: preferredFormat)

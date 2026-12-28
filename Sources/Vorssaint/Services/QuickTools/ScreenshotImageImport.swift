@@ -14,8 +14,9 @@ import UniformTypeIdentifiers
 /// Reads encoded dimensions before decoding, so declining a large file allocates no bitmap.
 struct ScreenshotImageImport {
     static let maximumDimension = 6_000
-    private let source: CGImageSource
+    private let source: CGImageSource?
     private let sourceIndex: Int
+    private let predecodedImage: (CGImage, CGFloat)?
     let pixelSize: CGSize
     let sourceFormat: MediaImageFormat
     private let scale: CGFloat
@@ -37,6 +38,7 @@ struct ScreenshotImageImport {
               width.doubleValue > 0, height.doubleValue > 0 else { return nil }
         self.source = source
         sourceIndex = index
+        predecodedImage = nil
         let type = CGImageSourceGetType(source) as String?
         sourceFormat = CGImageSourceGetCount(source) == 1
             ? [MediaImageFormat.jpeg, .png, .heic].first(where: { $0.contentType.identifier == type }) ?? .png : .png
@@ -50,6 +52,16 @@ struct ScreenshotImageImport {
             pixelSize: CGSize(width: width.doubleValue, height: height.doubleValue),
             pointSize: CGSize(width: width.doubleValue * 72 / dpiX,
                               height: height.doubleValue * 72 / dpiY))
+    }
+
+    private init(image: NSImage, cgImage: CGImage) {
+        source = nil
+        sourceIndex = 0
+        let size = CGSize(width: cgImage.width, height: cgImage.height)
+        pixelSize = size
+        sourceFormat = .png
+        scale = ScreenshotSupport.clipboardImageScale(pixelSize: size, pointSize: image.size)
+        predecodedImage = (cgImage, scale)
     }
 
     init?(url: URL) {
@@ -72,6 +84,10 @@ struct ScreenshotImageImport {
                 image = result
             } else {
                 image = NSImage(contentsOf: file as URL)
+            }
+            if let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                self.init(image: image, cgImage: cg)
+                return
             }
             guard let data = image?.tiffRepresentation else { return nil }
             self.init(data: data)
@@ -100,7 +116,12 @@ struct ScreenshotImageImport {
                 return
             }
         }
-        guard let data = NSImage(pasteboard: pasteboard)?.tiffRepresentation else { return nil }
+        guard let image = NSImage(pasteboard: pasteboard) else { return nil }
+        if let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            self.init(image: image, cgImage: cg)
+            return
+        }
+        guard let data = image.tiffRepresentation else { return nil }
         self.init(data: data)
     }
 
@@ -113,7 +134,23 @@ struct ScreenshotImageImport {
     }
 
     func decode() -> (image: CGImage, scale: CGFloat)? {
-        guard let image = MediaImageProcessing.decode(source, at: sourceIndex,
+        if let predecodedImage {
+            if requiresSizeChoice, max(predecodedImage.0.width, predecodedImage.0.height) > reducedMaximumDimension {
+                let target = MediaImageResizeMode.maxDimension(Self.maximumDimension).targetSize(for: pixelSize)
+                let w = max(1, Int(target.width.rounded()))
+                let h = max(1, Int(target.height.rounded()))
+                if let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                       space: CGColorSpaceCreateDeviceRGB(),
+                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                    ctx.interpolationQuality = .high
+                    ctx.draw(predecodedImage.0, in: CGRect(x: 0, y: 0, width: w, height: h))
+                    if let scaled = ctx.makeImage() { return (scaled, predecodedImage.1) }
+                }
+            }
+            return predecodedImage
+        }
+        guard let source,
+              let image = MediaImageProcessing.decode(source, at: sourceIndex,
                                                       maximumDimension: reducedMaximumDimension) else { return nil }
         return (image, scale)
     }

@@ -498,6 +498,7 @@ if (( TEST )); then
         Sources/Vorssaint/Core/ReleaseDigest.swift
         Sources/Vorssaint/Core/ReleaseChangeAliases.swift
         Sources/Vorssaint/Core/WhatsNewStrings.swift
+        Sources/Vorssaint/Core/FileClone.swift
         Sources/Vorssaint/Core/URLCleaning.swift
         Sources/Vorssaint/Services/URLCleanerLinkMetadata.swift
         Sources/Vorssaint/Services/GeneralPasteboardAccess.swift

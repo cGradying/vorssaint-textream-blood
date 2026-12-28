@@ -81,13 +81,14 @@ enum ScreenshotScrollingCapture {
                         onProgress: @escaping @MainActor (Int) -> Void) async -> Result {
         do {
             try Task.checkCancellation()
+            var alphaBuffer: [UInt8] = []
             guard let source = await ScreenshotCaptureEngine.prepareDisplayRegion(
                 displayID: region.displayID, pixelRect: region.pixelRect,
                 includePointer: includePointer, hideVorssaintWindows: hideVorssaintWindows,
                 protectedWindowIDs: protectedWindowIDs),
                   let firstFrame = await source.image(),
                   await autoScroll?.isCurrent() != false,
-                  let first = contentFrame(firstFrame)
+                  let first = contentFrame(firstFrame, alphaBuffer: &alphaBuffer)
             else { return Task.isCancelled ? .cancelled : .failed }
             try Task.checkCancellation()
             guard let firstSample = sample(first) else { return .failed }
@@ -147,7 +148,7 @@ enum ScreenshotScrollingCapture {
 
                 guard let frame = await source.image(),
                       await autoScroll?.isCurrent() != false,
-                      let current = contentFrame(frame),
+                      let current = contentFrame(frame, alphaBuffer: &alphaBuffer),
                       let currentSample = sample(current)
                 else {
                     return completed(slices: slices, footerSlice: footerSlice,
@@ -355,12 +356,17 @@ enum ScreenshotScrollingCapture {
     /// that row in each appended strip produces a dark seam in image viewers.
     /// Remove only fully transparent outer rows/columns before matching, so the
     /// overlap and strip coordinates describe the same actual screen pixels.
-    private static func contentFrame(_ image: CGImage) -> CGImage? {
+    private static func contentFrame(_ image: CGImage, alphaBuffer: inout [UInt8]) -> CGImage? {
         if [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) { return image }
         let width = image.width, height = image.height
         guard width > 0, height > 0 else { return nil }
-        var alpha = [UInt8](repeating: 0, count: width * height)
-        let drawn = alpha.withUnsafeMutableBytes { bytes -> Bool in
+        let needed = width * height
+        if alphaBuffer.count != needed {
+            alphaBuffer = [UInt8](repeating: 0, count: needed)
+        } else {
+            alphaBuffer.withUnsafeMutableBufferPointer { $0.initialize(repeating: 0) }
+        }
+        let drawn = alphaBuffer.withUnsafeMutableBytes { bytes -> Bool in
             guard let context = CGContext(data: bytes.baseAddress, width: width, height: height,
                                           bitsPerComponent: 8, bytesPerRow: width,
                                           space: CGColorSpaceCreateDeviceGray(),
@@ -372,7 +378,7 @@ enum ScreenshotScrollingCapture {
         }
         guard drawn else { return nil }
         var rect = [UInt64](repeating: 0, count: 4)
-        let bboxFound = alpha.withUnsafeBufferPointer { ap in
+        let bboxFound = alphaBuffer.withUnsafeBufferPointer { ap in
             rect.withUnsafeMutableBufferPointer { rp in
                 vcore_img_alpha_bbox(ap.baseAddress, ap.count, UInt64(width), UInt64(height), rp.baseAddress, rp.count)
             }
@@ -389,17 +395,17 @@ enum ScreenshotScrollingCapture {
             right = Int(rect[3])
         } else {
             var t = 0, b = height, l = 0, r = width
-            while t < b && alpha[(t * width)..<((t + 1) * width)].allSatisfy({ $0 == 0 }) {
+            while t < b && alphaBuffer[(t * width)..<((t + 1) * width)].allSatisfy({ $0 == 0 }) {
                 t += 1
             }
-            while b > t && alpha[((b - 1) * width)..<(b * width)].allSatisfy({ $0 == 0 }) {
+            while b > t && alphaBuffer[((b - 1) * width)..<(b * width)].allSatisfy({ $0 == 0 }) {
                 b -= 1
             }
             guard t < b else { return nil }
-            while l < r && (t..<b).allSatisfy({ alpha[$0 * width + l] == 0 }) {
+            while l < r && (t..<b).allSatisfy({ alphaBuffer[$0 * width + l] == 0 }) {
                 l += 1
             }
-            while r > l && (t..<b).allSatisfy({ alpha[$0 * width + r - 1] == 0 }) {
+            while r > l && (t..<b).allSatisfy({ alphaBuffer[$0 * width + r - 1] == 0 }) {
                 r -= 1
             }
             guard l < r else { return nil }

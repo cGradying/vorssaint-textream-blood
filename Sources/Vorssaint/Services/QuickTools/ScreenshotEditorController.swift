@@ -1426,6 +1426,7 @@ final class ScreenshotEditorController: NSObject, NSWindowDelegate {
     private var keyMonitor: Any?
     private var scrollMonitor: Any?
     private var pointerMonitor: Any?
+    private var isSaving = false
 
     var protectedWindowIDs: Set<CGWindowID> {
         guard let window, window.isVisible, window.windowNumber > 0 else { return [] }
@@ -1721,8 +1722,8 @@ final class ScreenshotEditorController: NSObject, NSWindowDelegate {
 
     @discardableResult
     static func copyImage(_ export: ScreenshotRenderer.Export, fileNamePrefix: String,
-                          savedFile: URL? = nil) -> Bool {
-        guard let data = ScreenshotRenderer.pngData(from: export.image, scale: export.scale)
+                          savedFile: URL? = nil, preencodedPNG: Data? = nil) -> Bool {
+        guard let data = preencodedPNG ?? ScreenshotRenderer.pngData(from: export.image, scale: export.scale)
         else { return false }
         let payload = clipboardPayload(from: export, png: data)
         if UserDefaults.standard.bool(forKey: DefaultsKey.screenshotCopyImageOnly) {
@@ -1731,7 +1732,8 @@ final class ScreenshotEditorController: NSObject, NSWindowDelegate {
         // A preview can reuse the original saved file. If it moved or was
         // replaced, all pasteboard representations must still match the capture.
         if let savedFile,
-           (try? savedFile.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+           (try? savedFile.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]))
+                .map({ $0.isRegularFile == true && $0.fileSize == data.count }) == true,
            (try? Data(contentsOf: savedFile, options: .mappedIfSafe)) == data {
             return copyFile(savedFile, payload: payload, imageOnly: false)
         }
@@ -1809,15 +1811,17 @@ final class ScreenshotEditorController: NSObject, NSWindowDelegate {
     }
 
     func save() {
-        guard let export = model.exportImage() else { return }
+        guard !isSaving, let export = model.exportImage() else { return }
+        isSaving = true
         let preferredFormat = sourceFormat
         let strings = self.strings
         let format = ScreenshotImageFile.resolvedFormat(for: export, preferredFormat: preferredFormat)
         let (url, consumedNumber) = ScreenshotService.saveDestination(
             strings: strings, fileExtension: format.fileExtension)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let file = ScreenshotImageFile.encode(export, preferredFormat: format) else {
+            guard let written = ScreenshotImageFile.write(export, preferredFormat: format, to: url) else {
                 DispatchQueue.main.async {
+                    self?.isSaving = false
                     if let consumedNumber {
                         ScreenshotService.rewindNumberSequence(toReuse: consumedNumber)
                     }
@@ -1825,30 +1829,21 @@ final class ScreenshotEditorController: NSObject, NSWindowDelegate {
                 }
                 return
             }
-            do {
-                try file.data.write(to: url, options: .atomic)
-                ScreenshotSupport.markAsScreenCapture(url)
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    self.model.markExported()
-                    QuickToolHUD.show(icon: "camera.viewfinder",
-                                      message: String(format: strings.savedHUDFormat,
-                                                      url.deletingLastPathComponent().lastPathComponent))
-                    self.window?.close()
-                }
-            } catch {
-                DispatchQueue.main.async {
-                    if let consumedNumber {
-                        ScreenshotService.rewindNumberSequence(toReuse: consumedNumber)
-                    }
-                    NSSound.beep()
-                }
+            ScreenshotSupport.markAsScreenCapture(written.finalURL)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isSaving = false
+                self.model.markExported()
+                QuickToolHUD.show(icon: "camera.viewfinder",
+                                  message: String(format: strings.savedHUDFormat,
+                                                  written.finalURL.deletingLastPathComponent().lastPathComponent))
+                self.window?.close()
             }
         }
     }
 
     func saveAs() {
-        guard let window, let export = model.exportImage() else { return }
+        guard !isSaving, let window, let export = model.exportImage() else { return }
         let targetFormat = ScreenshotImageFile.resolvedFormat(for: export, preferredFormat: sourceFormat)
         let panel = NSSavePanel()
         panel.allowedContentTypes = [targetFormat.contentType]
@@ -1856,20 +1851,20 @@ final class ScreenshotEditorController: NSObject, NSWindowDelegate {
             prefix: strings.fileNamePrefix, date: Date(), fileExtension: targetFormat.fileExtension)
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
+            self.isSaving = true
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                guard let file = ScreenshotImageFile.encode(export, preferredFormat: targetFormat) else {
-                    DispatchQueue.main.async { NSSound.beep() }
+                guard ScreenshotImageFile.write(export, preferredFormat: targetFormat, to: url) != nil else {
+                    DispatchQueue.main.async {
+                        self?.isSaving = false
+                        NSSound.beep()
+                    }
                     return
                 }
-                do {
-                    try file.data.write(to: url, options: .atomic)
-                    DispatchQueue.main.async {
-                        guard let self else { return }
-                        self.model.markExported()
-                        self.window?.close()
-                    }
-                } catch {
-                    DispatchQueue.main.async { NSSound.beep() }
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.isSaving = false
+                    self.model.markExported()
+                    self.window?.close()
                 }
             }
         }

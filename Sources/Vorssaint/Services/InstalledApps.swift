@@ -78,29 +78,30 @@ enum InstalledApps {
                                       visited: (() -> Void)?) -> Int64? {
         var info = stat()
         guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
-        var total = info.st_blocks * Int64(S_BLKSIZE)
+        guard let cPath = strdup(url.path) else { return nil }
+        defer { free(cPath) }
+        var paths: [UnsafeMutablePointer<CChar>?] = [cPath, nil]
+        guard let stream = fts_open(&paths, FTS_PHYSICAL | FTS_NOCHDIR, nil) else { return nil }
+        defer { fts_close(stream) }
+        var total: Int64 = 0
         var hardLinks = Set<UninstallerSupport.FileIdentity>()
-        var failed = false
-        guard let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [],
-                                                           options: [], errorHandler: { _, _ in
-            failed = true
-            return false
-        }) else { return nil }
-        for case let item as URL in walker {
-            guard !cancel.isCancelled, lstat(item.path, &info) == 0 else { return nil }
-            let kind = info.st_mode & S_IFMT
-            // The enumerator already skips symlink targets. Calling
-            // skipDescendants here can skip the next real directory instead.
-            if kind == S_IFLNK { continue }
-            if kind == S_IFREG, info.st_nlink > 1 {
-                let identity = UninstallerSupport.FileIdentity(device: UInt64(bitPattern: Int64(info.st_dev)),
-                                                               inode: UInt64(info.st_ino))
+        while let node = fts_read(stream) {
+            guard !cancel.isCancelled else { return nil }
+            let kind = node.pointee.fts_info
+            if kind == FTS_ERR || kind == FTS_DNR || kind == FTS_NS { return nil }
+            if kind == FTS_DP || kind == FTS_SL || kind == FTS_SLNONE { continue }
+            guard let statPtr = node.pointee.fts_statp else { return nil }
+            let mode = statPtr.pointee.st_mode & S_IFMT
+            if mode == S_IFREG, statPtr.pointee.st_nlink > 1 {
+                let identity = UninstallerSupport.FileIdentity(
+                    device: UInt64(bitPattern: Int64(statPtr.pointee.st_dev)),
+                    inode: UInt64(statPtr.pointee.st_ino))
                 if !hardLinks.insert(identity).inserted { continue }
             }
-            total += info.st_blocks * Int64(S_BLKSIZE)
-            visited?()
+            total += statPtr.pointee.st_blocks * Int64(S_BLKSIZE)
+            if node.pointee.fts_level > 0 { visited?() }
         }
-        return failed ? nil : total
+        return total
     }
 
     static func url(for bundleID: String) -> URL? {

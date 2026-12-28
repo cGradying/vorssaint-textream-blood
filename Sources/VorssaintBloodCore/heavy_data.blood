@@ -1,0 +1,347 @@
+// Pure-byte bulk kernels for Tier 3:
+// - `AgentUsageArchive.swift` (`checksum` FNV-1a streaming hash)
+// - `CleanerSupport.swift` (bundle ID validation, protection, UUID scan, batch ownership/vendor matching)
+
+/// Updates an FNV-1a 64-bit hash across `bytes`. Uses wrapping multiply.
+@export("vcore_fnv1a_update")
+pub fn fnv1a_update(init_hash: u64, bytes: [u8]) -> u64 {
+    let hash = init_hash
+    let prime = 0x100000001b3u64
+    let i = 0u64
+    let n = bytes.len()
+    while i < n {
+        hash = (hash ^ bytes[i].to_u64()).wrapping_mul(prime)
+        i += 1u64
+    }
+    hash
+}
+
+fn to_lower_ascii(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+fn is_hex_ascii(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8)
+        || (b >= 97u8 && b <= 102u8)
+        || (b >= 65u8 && b <= 70u8)
+}
+
+fn is_id_char(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8)
+        || (b >= 65u8 && b <= 90u8)
+        || (b >= 48u8 && b <= 57u8)
+        || b == 45u8
+        || b == 95u8
+}
+
+/// Mirrors `CleanerSupport.looksLikeBundleID`.
+@export("vcore_cleaner_looks_like_bundle_id")
+pub fn cleaner_looks_like_bundle_id(name: [u8]) -> u8 {
+    let n = name.len()
+    if n < 3u64 { return 0u8 }
+    let dots = 0u64
+    let part_len = 0u64
+    let i = 0u64
+    while i < n {
+        let b = name[i]
+        if b == 46u8 {
+            if part_len == 0u64 { return 0u8 }
+            dots += 1u64
+            part_len = 0u64
+        } else {
+            if !is_id_char(b) { return 0u8 }
+            part_len += 1u64
+        }
+        i += 1u64
+    }
+    if dots >= 1u64 && part_len > 0u64 { 1u8 } else { 0u8 }
+}
+
+/// Mirrors `CleanerSupport.isTeamIdentifier` (exactly 10 uppercase ASCII alphanumeric chars).
+@export("vcore_cleaner_is_team_id")
+pub fn cleaner_is_team_id(name: [u8]) -> u8 {
+    if name.len() != 10u64 { return 0u8 }
+    let i = 0u64
+    while i < 10u64 {
+        let b = name[i]
+        if !((b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8)) { return 0u8 }
+        i += 1u64
+    }
+    1u8
+}
+
+/// Mirrors `CleanerSupport.containsUUIDComponent` (8-4-4-4-12 hex pattern).
+@export("vcore_cleaner_contains_uuid")
+pub fn cleaner_contains_uuid(name: [u8]) -> u8 {
+    let n = name.len()
+    if n < 36u64 { return 0u8 }
+    let limit = n - 36u64
+    let i = 0u64
+    while i <= limit {
+        if is_hex_ascii(name[i])
+            && name[i + 8u64] == 45u8
+            && name[i + 13u64] == 45u8
+            && name[i + 18u64] == 45u8
+            && name[i + 23u64] == 45u8 {
+            let ok = true
+            let k = 0u64
+            while k < 36u64 {
+                if k != 8u64 && k != 13u64 && k != 18u64 && k != 23u64 {
+                    if !is_hex_ascii(name[i + k]) {
+                        ok = false
+                        break
+                    }
+                }
+                k += 1u64
+            }
+            if ok { return 1u8 }
+        }
+        i += 1u64
+    }
+    0u8
+}
+
+fn contains_lower_needle(hay: [u8], needle: [u8]) -> bool {
+    let hl = hay.len()
+    let nl = needle.len()
+    if nl == 0u64 { return true }
+    if nl > hl { return false }
+    let limit = hl - nl
+    let i = 0u64
+    while i <= limit {
+        let k = 0u64
+        while k < nl && hay[i + k] == needle[k] { k += 1u64 }
+        if k == nl { return true }
+        i += 1u64
+    }
+    false
+}
+
+fn equals_lower_prefix_dot(hay: [u8], prefix: [u8]) -> bool {
+    let hl = hay.len()
+    let pl = prefix.len()
+    if hl == pl {
+        let k = 0u64
+        while k < pl && hay[k] == prefix[k] { k += 1u64 }
+        return k == pl
+    }
+    if hl > pl && hay[pl] == 46u8 {
+        let k = 0u64
+        while k < pl && hay[k] == prefix[k] { k += 1u64 }
+        return k == pl
+    }
+    false
+}
+
+fn starts_with_lower(hay: [u8], prefix: [u8]) -> bool {
+    if prefix.len() > hay.len() { return false }
+    let k = 0u64
+    while k < prefix.len() && hay[k] == prefix[k] { k += 1u64 }
+    k == prefix.len()
+}
+
+/// Mirrors `CleanerSupport.isProtectedBundleID`.
+@export("vcore_cleaner_is_protected_bundle_id")
+pub fn cleaner_is_protected_bundle_id(id: [u8]) -> u8 {
+    let n = id.len()
+    let wrapped: Vec<u8> = []
+    wrapped.push(46u8)
+    let i = 0u64
+    while i < n {
+        wrapped.push(to_lower_ascii(id[i]))
+        i += 1u64
+    }
+    wrapped.push(46u8)
+    let w = wrapped.view_of()
+    let lo = wrapped[1..1u64 + n]
+
+    if contains_lower_needle(w, b".com.apple.")
+        || contains_lower_needle(w, b".com.vorssaint.")
+        || contains_lower_needle(w, b".developer.apple.")
+        || contains_lower_needle(w, b".is.workflow.") {
+        return 1u8
+    }
+    if n == 9u64 && starts_with_lower(lo, b"com.apple") { return 1u8 }
+    if starts_with_lower(lo, b"vorss.") { return 1u8 }
+
+    if equals_lower_prefix_dot(lo, b"org.sparkle-project")
+        || equals_lower_prefix_dot(lo, b"com.plausiblelabs")
+        || equals_lower_prefix_dot(lo, b"com.crashlytics")
+        || equals_lower_prefix_dot(lo, b"com.segment")
+        || equals_lower_prefix_dot(lo, b"io.sentry")
+        || equals_lower_prefix_dot(lo, b"com.amplitude")
+        || equals_lower_prefix_dot(lo, b"com.rollbar")
+        || equals_lower_prefix_dot(lo, b"com.google.keystone")
+        || equals_lower_prefix_dot(lo, b"com.google.softwareupdate")
+        || equals_lower_prefix_dot(lo, b"org.cups")
+        || equals_lower_prefix_dot(lo, b"org.swift") {
+        return 1u8
+    }
+    0u8
+}
+
+fn eq_slice_lower(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    let i = 0u64
+    while i < a.len() {
+        if to_lower_ascii(a[i]) != to_lower_ascii(b[i]) { return false }
+        i += 1u64
+    }
+    true
+}
+
+fn is_dot_family_match(cand_lo: [u8], inst: [u8]) -> bool {
+    let cl = cand_lo.len()
+    let il = inst.len()
+    if cl == il {
+        let k = 0u64
+        while k < cl && cand_lo[k] == to_lower_ascii(inst[k]) { k += 1u64 }
+        return k == cl
+    }
+    if cl > il && cand_lo[il] == 46u8 {
+        let k = 0u64
+        while k < il && cand_lo[k] == to_lower_ascii(inst[k]) { k += 1u64 }
+        return k == il
+    }
+    if il > cl && to_lower_ascii(inst[cl]) == 46u8 {
+        let k = 0u64
+        while k < cl && cand_lo[k] == to_lower_ascii(inst[k]) { k += 1u64 }
+        return k == cl
+    }
+    false
+}
+
+/// Checks if `candidate` is owned by any installed bundle ID (exact or dot-boundary prefix).
+@export("vcore_cleaner_is_owned_batch")
+pub fn cleaner_is_owned_batch(
+    candidate: [u8],
+    installed_buf: [u8],
+    starts: [u64],
+    lens: [u64],
+) -> u8 {
+    let cl = candidate.len()
+    let cand_lo: Vec<u8> = []
+    let i = 0u64
+    while i < cl { cand_lo.push(to_lower_ascii(candidate[i])); i += 1u64 }
+    let c_view = cand_lo.view_of()
+    let count = if starts.len() < lens.len() { starts.len() } else { lens.len() }
+    i = 0u64
+    while i < count {
+        let s = starts[i]
+        let l = lens[i]
+        if s <= installed_buf.len() && l <= installed_buf.len() - s {
+            if is_dot_family_match(c_view, installed_buf[s..s + l]) {
+                return 1u8
+            }
+        }
+        i += 1u64
+    }
+    0u8
+}
+
+/// Finds the end offset of the first two dot-separated components (skipping empty parts,
+/// matching Swift `split(separator: ".")`), returning `(valid, end_offset, second_start, second_end)`.
+fn vendor_span_bounds(id: [u8]) -> (bool, u64, u64, u64) {
+    let n = id.len()
+    let i = 0u64
+    while i < n && id[i] == 46u8 { i += 1u64 }
+    if i >= n { return (false, 0u64, 0u64, 0u64) }
+    while i < n && id[i] != 46u8 { i += 1u64 }
+    while i < n && id[i] == 46u8 { i += 1u64 }
+    if i >= n { return (false, 0u64, 0u64, 0u64) }
+    let s2 = i
+    while i < n && id[i] != 46u8 { i += 1u64 }
+    (true, i, s2, i)
+}
+
+fn is_hosting_vendor(v: [u8]) -> bool {
+    eq_slice_lower(v, b"github")
+        || eq_slice_lower(v, b"gitlab")
+        || eq_slice_lower(v, b"bitbucket")
+        || eq_slice_lower(v, b"sourceforge")
+        || eq_slice_lower(v, b"googlecode")
+}
+
+/// Mirrors `CleanerSupport.sharesVendorNamespace` across all packed installed bundle IDs.
+@export("vcore_cleaner_shares_vendor_batch")
+pub fn cleaner_shares_vendor_batch(
+    candidate: [u8],
+    installed_buf: [u8],
+    starts: [u64],
+    lens: [u64],
+) -> u8 {
+    let (ok, ce, cs2, ce2) = vendor_span_bounds(candidate)
+    if !ok || is_hosting_vendor(candidate[cs2..ce2]) { return 0u8 }
+
+    // Normalize candidate prefix (handles leading/consecutive dots like Swift split).
+    let cand_ns: Vec<u8> = []
+    let i = 0u64
+    let n = candidate.len()
+    while i < n && candidate[i] == 46u8 { i += 1u64 }
+    while i < n && candidate[i] != 46u8 { cand_ns.push(to_lower_ascii(candidate[i])); i += 1u64 }
+    cand_ns.push(46u8)
+    let j = cs2
+    while j < ce2 { cand_ns.push(to_lower_ascii(candidate[j])); j += 1u64 }
+    let c_ns = cand_ns.view_of()
+
+    let count = if starts.len() < lens.len() { starts.len() } else { lens.len() }
+    i = 0u64
+    while i < count {
+        let s = starts[i]
+        let l = lens[i]
+        if s <= installed_buf.len() && l <= installed_buf.len() - s {
+            let inst = installed_buf[s..s + l]
+            let (iok, _, is2, ie2) = vendor_span_bounds(inst)
+            if iok && !is_hosting_vendor(inst[is2..ie2]) {
+                let ii = 0u64
+                while ii < inst.len() && inst[ii] == 46u8 { ii += 1u64 }
+                let ns_len = 0u64
+                let matched = true
+                while ii < inst.len() && inst[ii] != 46u8 {
+                    if ns_len >= c_ns.len() || to_lower_ascii(inst[ii]) != c_ns[ns_len] {
+                        matched = false
+                        break
+                    }
+                    ii += 1u64
+                    ns_len += 1u64
+                }
+                if matched && ns_len < c_ns.len() && c_ns[ns_len] == 46u8 {
+                    ns_len += 1u64
+                    let k = is2
+                    while k < ie2 {
+                        if ns_len >= c_ns.len() || to_lower_ascii(inst[k]) != c_ns[ns_len] {
+                            matched = false
+                            break
+                        }
+                        k += 1u64
+                        ns_len += 1u64
+                    }
+                    if matched && ns_len == c_ns.len() {
+                        return 1u8
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+    0u8
+}
+
+test "heavy_data fnv1a and cleaner bulk matching" {
+    let h = fnv1a_update(0xcbf29ce484222325u64, b"hello")
+    assert h == 0xa430d84680aabd0bu64
+    assert cleaner_looks_like_bundle_id(b"com.example.App") == 1u8
+    assert cleaner_looks_like_bundle_id(b"plain") == 0u8
+    assert cleaner_is_team_id(b"ABCDE12345") == 1u8
+    assert cleaner_is_team_id(b"abcde12345") == 0u8
+    assert cleaner_contains_uuid(b"com.foo.12345678-1234-1234-1234-1234567890AB.plist") == 1u8
+    assert cleaner_is_protected_bundle_id(b"group.com.apple.Safari") == 1u8
+    assert cleaner_is_protected_bundle_id(b"com.segment.analytics") == 1u8
+    assert cleaner_is_protected_bundle_id(b"com.segmentfault.app") == 0u8
+    let buf = b"com.maker.editorcom.github.alice"
+    let s = [0u64, 16u64]
+    let l = [16u64, 16u64]
+    assert cleaner_is_owned_batch(b"com.maker.editor.helper", buf, s, l) == 1u8
+    assert cleaner_shares_vendor_batch(b"com.maker.updater", buf, s, l) == 1u8
+    assert cleaner_shares_vendor_batch(b"com.github.bob", buf, s, l) == 0u8
+}

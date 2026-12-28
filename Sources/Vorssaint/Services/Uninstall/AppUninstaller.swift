@@ -1189,25 +1189,7 @@ final class AppUninstaller: ObservableObject {
     }
 
     static func directorySize(of url: URL, fm: FileManager) -> Int64 {
-        if UninstallerSupport.isSymbolicLink(url) { return fileSize(url) }
-        var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { return 0 }
-        if !isDir.boolValue { return fileSize(url) }
-
-        var total: Int64 = 0
-        let keys: Set<URLResourceKey> = [.isSymbolicLinkKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
-        if let enumerator = fm.enumerator(at: url,
-                                          includingPropertiesForKeys: Array(keys),
-                                          options: [], errorHandler: nil) {
-            for case let item as URL in enumerator {
-                guard let values = try? item.resourceValues(forKeys: keys),
-                      values.isSymbolicLink != true else {
-                    continue
-                }
-                total += Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
-            }
-        }
-        return total
+        FileClone.directoryAllocatedSize(at: url)
     }
 
     private static func fileSize(_ url: URL) -> Int64 {

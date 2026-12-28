@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Vorssaint
 
 import Foundation
+import VorssaintBloodCore
 
 /// The panel, launcher and Settings can show the same operation at once.
 /// Retire a successful summary when its last viewer leaves, or when the
@@ -81,6 +82,11 @@ enum CleanerSupport {
     /// own domains (in any wrapping, including team prefixed group names
     /// and systemgroup entries), this very app, and shared infrastructure.
     static func isProtectedBundleID(_ id: String) -> Bool {
+        if id.utf8.allSatisfy({ $0 < 0x80 }) {
+            var copy = id
+            let res = copy.withUTF8 { p in vcore_cleaner_is_protected_bundle_id(p.baseAddress, p.count) }
+            if vcore_last_trap_code() == 0 { return res != 0 }
+        }
         let lowered = id.lowercased()
         let wrapped = "." + lowered + "."
         if wrapped.contains(".com.apple.") || wrapped.contains(".com.vorssaint.")
@@ -100,6 +106,11 @@ enum CleanerSupport {
     /// identifier characters). Anything else, including a plain vendor folder,
     /// is never matched by name because it is too easy to hit living app data.
     static func looksLikeBundleID(_ name: String) -> Bool {
+        if name.utf8.allSatisfy({ $0 < 0x80 }) {
+            var copy = name
+            let res = copy.withUTF8 { p in vcore_cleaner_looks_like_bundle_id(p.baseAddress, p.count) }
+            if vcore_last_trap_code() == 0 { return res != 0 }
+        }
         let parts = name.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count >= 2 else { return false }
         for part in parts {
@@ -117,6 +128,11 @@ enum CleanerSupport {
     /// drop a leading team prefix so a group container names the app, not
     /// the developer account.
     static func isTeamIdentifier(_ raw: String) -> Bool {
+        if raw.utf8.allSatisfy({ $0 < 0x80 }) {
+            var copy = raw
+            let res = copy.withUTF8 { p in vcore_cleaner_is_team_id(p.baseAddress, p.count) }
+            if vcore_last_trap_code() == 0 { return res != 0 }
+        }
         let value = raw.uppercased()
         guard raw == value, value.count == 10 else { return false }
         return value.unicodeScalars.allSatisfy {
@@ -196,6 +212,11 @@ enum CleanerSupport {
 
     /// Whether the name carries a dashed UUID (8-4-4-4-12 hex groups).
     static func containsUUIDComponent(_ name: String) -> Bool {
+        if name.utf8.allSatisfy({ $0 < 0x80 }) {
+            var copy = name
+            let res = copy.withUTF8 { p in vcore_cleaner_contains_uuid(p.baseAddress, p.count) }
+            if vcore_last_trap_code() == 0 { return res != 0 }
+        }
         let lengths = [8, 4, 4, 4, 12]
         let scalars = Array(name.unicodeScalars)
         var index = 0
@@ -237,6 +258,32 @@ enum CleanerSupport {
     /// com.maker.updater alive), so the whole namespace counts as owned
     /// while anything of that vendor is installed.
     static func sharesVendorNamespace(candidate: String, withInstalled installed: Set<String>) -> Bool {
+        if !installed.isEmpty,
+           candidate.utf8.allSatisfy({ $0 < 0x80 }),
+           installed.allSatisfy({ $0.utf8.allSatisfy { $0 < 0x80 } }) {
+            var buf: [UInt8] = []
+            var starts: [UInt64] = []
+            var lens: [UInt64] = []
+            starts.reserveCapacity(installed.count)
+            lens.reserveCapacity(installed.count)
+            for id in installed {
+                starts.append(UInt64(buf.count))
+                let u = id.utf8
+                buf.append(contentsOf: u)
+                lens.append(UInt64(u.count))
+            }
+            var copy = candidate
+            let res = copy.withUTF8 { cp in
+                buf.withUnsafeBufferPointer { bp in
+                    starts.withUnsafeBufferPointer { sp in
+                        lens.withUnsafeBufferPointer { lp in
+                            vcore_cleaner_shares_vendor_batch(cp.baseAddress, cp.count, bp.baseAddress, bp.count, sp.baseAddress, sp.count, lp.baseAddress, lp.count)
+                        }
+                    }
+                }
+            }
+            if vcore_last_trap_code() == 0 { return res != 0 }
+        }
         guard let namespacePrefix = vendorNamespace(of: candidate.lowercased()) else { return false }
         return installed.contains { vendorNamespace(of: $0) == namespacePrefix }
     }
@@ -254,6 +301,32 @@ enum CleanerSupport {
     /// com.maker.App keeps com.maker.App.helper (embedded helpers register
     /// no app of their own) and com.maker keeps com.maker.App.
     static func isOwned(candidate: String, byInstalled installed: Set<String>) -> Bool {
+        if !installed.isEmpty,
+           candidate.utf8.allSatisfy({ $0 < 0x80 }),
+           installed.allSatisfy({ $0.utf8.allSatisfy { $0 < 0x80 } }) {
+            var buf: [UInt8] = []
+            var starts: [UInt64] = []
+            var lens: [UInt64] = []
+            starts.reserveCapacity(installed.count)
+            lens.reserveCapacity(installed.count)
+            for id in installed {
+                starts.append(UInt64(buf.count))
+                let u = id.utf8
+                buf.append(contentsOf: u)
+                lens.append(UInt64(u.count))
+            }
+            var copy = candidate
+            let res = copy.withUTF8 { cp in
+                buf.withUnsafeBufferPointer { bp in
+                    starts.withUnsafeBufferPointer { sp in
+                        lens.withUnsafeBufferPointer { lp in
+                            vcore_cleaner_is_owned_batch(cp.baseAddress, cp.count, bp.baseAddress, bp.count, sp.baseAddress, sp.count, lp.baseAddress, lp.count)
+                        }
+                    }
+                }
+            }
+            if vcore_last_trap_code() == 0 { return res != 0 }
+        }
         let lowered = candidate.lowercased()
         if installed.contains(lowered) { return true }
         for id in installed {
