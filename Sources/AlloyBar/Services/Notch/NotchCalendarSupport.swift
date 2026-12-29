@@ -136,7 +136,7 @@ enum NotchCalendarSupport {
         NotchSupport.isEnabled(in: defaults)
             && AppFeature.notchCalendar.isAvailable(in: defaults)
             && defaults.bool(forKey: DefaultsKey.notchCalendarEnabled)
-            && NotchSupport.modules(in: defaults).contains(.calendar)
+            && NotchSupport.shows(.calendar, in: defaults)
     }
 
     static func showsCountdown(in defaults: UserDefaults = .standard) -> Bool {

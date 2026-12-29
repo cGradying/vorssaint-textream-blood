@@ -182,7 +182,7 @@ enum NotchNotificationSupport {
         NotchSupport.isEnabled(in: defaults)
             && AppFeature.notchNotifications.isAvailable(in: defaults)
             && defaults.bool(forKey: DefaultsKey.notchNotificationsEnabled)
-            && NotchSupport.modules(in: defaults).contains(.notifications)
+            && NotchSupport.shows(.notifications, in: defaults)
     }
 
     static func content(from texts: [Text]) -> NotchNotificationContent? {

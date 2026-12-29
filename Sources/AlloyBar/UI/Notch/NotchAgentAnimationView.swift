@@ -4,7 +4,10 @@
 import AppKit
 import QuartzCore
 
-/// Small decorative layers, stepped at a limited rate while they show.
+/// Small decorative layers whose motion Core Animation plays by itself, so the
+/// app sleeps between readings for as long as an agent works. The motion is
+/// made of still steps and capped at `rate`, because an uncapped repeating
+/// animation is composited again on every refresh of the display.
 /// Settings retains its view hierarchy when closed, so disappearance alone
 /// cannot stop motion: observe the actual window's visibility as well.
 final class NotchAgentAnimationView: NSView {
@@ -18,9 +21,9 @@ final class NotchAgentAnimationView: NSView {
     private var animates = false
     private var visibilityObserver: NSObjectProtocol?
     private(set) var motionStart: CFTimeInterval = 0
-    /// Half the usual rate: the mark breathes by two points over more than a
-    /// second, and it can keep going for as long as an agent works.
-    private lazy var clock = NotchDecorativeClock(rate: 15) { [weak self] time in self?.step(at: time) }
+    /// Steps a second: the mark breathes by two points over more than a second.
+    static let rate: Float = 15
+    static let motionKey = "motion"
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -29,6 +32,7 @@ final class NotchAgentAnimationView: NSView {
         layer?.addSublayer(dot)
         layer?.addSublayer(ring)
         ring.fillColor = nil
+        ring.opacity = 0
         ring.lineWidth = 1
         setAccessibilityElement(false)
     }
@@ -124,13 +128,11 @@ final class NotchAgentAnimationView: NSView {
     override func viewDidUnhide() { super.viewDidUnhide(); updateLayers() }
     override func layout() { super.layout(); updateLayers() }
 
-    var isMoving: Bool { clock.isRunning }
+    var isMoving: Bool { [artwork, ring].contains { $0.animation(forKey: Self.motionKey) != nil } }
 
     private func updateLayers() {
         let moving = animates && !isHiddenOrHasHiddenAncestor
             && window?.isVisible == true && window?.occlusionState.contains(.visible) == true
-        // Snapshot, time and geometry updates keep the motion's phase.
-        if moving, !clock.isRunning { motionStart = CACurrentMediaTime() }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         artwork.isHidden = isPulse
@@ -145,35 +147,48 @@ final class NotchAgentAnimationView: NSView {
         for shape in [dot, ring] where shape.path?.boundingBox != box {
             shape.path = CGPath(ellipseIn: box, transform: nil)
         }
-        show(at: moving ? CACurrentMediaTime() : nil)
-        CATransaction.commit()
-        if moving { clock.start(in: self) } else { clock.stop() }
-    }
-
-    /// The glyph grows and brightens and settles back, and the pulse's ring
-    /// spreads from the dot as it fades, in the rhythm of the animations they
-    /// replace. With no time, both rest.
-    private func show(at time: CFTimeInterval?) {
-        var glyph = (scale: 1.0, opacity: 1.0)
-        var spreading = (scale: 1.0, opacity: 0.0)
-        if let time, isPulse {
-            let spread = NotchDecorativeClock.pulse(time - motionStart, period: 1.6)
-            spreading = (1 + 0.9 * spread, 0.6 * (1 - spread))
-        } else if let time {
-            let breath = NotchDecorativeClock.swing((time - motionStart) / 1.2)
-            glyph = (0.84 + 0.16 * breath, 0.7 + 0.3 * breath)
+        let (playing, still) = isPulse ? (ring, artwork) : (artwork, ring)
+        still.removeAnimation(forKey: Self.motionKey)
+        if !moving {
+            playing.removeAnimation(forKey: Self.motionKey)
+        } else if playing.animation(forKey: Self.motionKey) == nil {
+            // Snapshot, time and geometry updates keep the motion's phase.
+            motionStart = CACurrentMediaTime()
+            playing.add(motion(), forKey: Self.motionKey)
         }
-        artwork.transform = CATransform3DMakeScale(glyph.scale, glyph.scale, 1)
-        artwork.opacity = Float(glyph.opacity)
-        ring.transform = CATransform3DMakeScale(spreading.scale, spreading.scale, 1)
-        ring.opacity = Float(spreading.opacity)
+        CATransaction.commit()
     }
 
-    func step(at time: CFTimeInterval) {
-        guard clock.isRunning else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        show(at: time)
-        CATransaction.commit()
+    /// One cycle: the glyph grows and brightens and settles back, or the
+    /// pulse's ring spreads from the dot as it fades.
+    private func motion() -> CAAnimation {
+        let period = isPulse ? 1.6 : 2.4
+        let count = Int((period * Double(Self.rate)).rounded())
+        let poses = (0..<count).map { step -> (scale: Double, opacity: Double) in
+            let time = Double(step) / Double(Self.rate)
+            if isPulse {
+                let spread = NotchDecorativeClock.pulse(time, period: period)
+                return (1 + 0.9 * spread, 0.6 * (1 - spread))
+            }
+            let breath = NotchDecorativeClock.swing(time / 1.2)
+            return (0.84 + 0.16 * breath, 0.7 + 0.3 * breath)
+        }
+        let cap = CAFrameRateRange(minimum: Self.rate / 2, maximum: Self.rate, preferred: Self.rate)
+        func track(_ keyPath: String, _ values: [Double]) -> CAAnimation {
+            let track = CAKeyframeAnimation(keyPath: keyPath)
+            track.values = values
+            track.keyTimes = (0...count).map { NSNumber(value: Double($0) / Double(count)) }
+            track.calculationMode = .discrete
+            track.duration = period
+            track.preferredFrameRateRange = cap
+            return track
+        }
+        let motion = CAAnimationGroup()
+        motion.animations = [track("transform.scale", poses.map(\.scale)), track("opacity", poses.map(\.opacity))]
+        motion.duration = period
+        motion.repeatCount = .infinity
+        motion.isRemovedOnCompletion = false
+        motion.preferredFrameRateRange = cap
+        return motion
     }
 }

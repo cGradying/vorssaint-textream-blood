@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### AlloyBar — Personal Non-Commercial Fork (`3.4.7-alloybar.13`, build `123`)
+### AlloyBar — Personal Non-Commercial Fork (`3.4.7-alloybar.14`, build `124`)
 Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signing, `AppInfo.selfUpdatesDisabled = true`) in compliance with `TRADEMARKS.md`. Intended for personal, non-commercial use only. **Originally based on Vorssaint `v3.4.7` (GPL-3.0-or-later)**, integrating Textream `v1.8.0` (MIT), Blood `v0.0.25` (MIT), and Rust `1.97.1`.
 
 ### Added
@@ -20,7 +20,8 @@ Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signin
 - A drag asks which window it belongs to once instead of on every move.
 - The pills' three-step redraw animation is gone.
 - **Less work at rest:** the island reads the menu bar every five seconds unless something changed, without asking about every running app; the purge service is asked for reclaimable disk space once a minute; settled agent logs and accessories without a battery are skipped. Typical CPU use with the panel closed fell from about 3.4% to 1.4% (M5, one display).
-- The working agent's mark is drawn 15 times a second instead of 30.
+- **The app sleeps between readings while an agent works.** Core Animation plays the agent's mark by itself, capped at 15 steps a second, where the app used to wake for every step. A new CPU or GPU reading goes straight to its pill instead of rebuilding every menu bar title, pills are painted without sampling pixels that are plainly inside or outside a shape, and the island looks up one module's settings instead of all of them. The front app is looked up again only when it changes. With an agent working, CPU use fell further, from a median of 1.4% (mean 1.8%) to 0.8% (mean 0.9%).
+- The island reads a menu bar where nothing moved every fifteen seconds instead of five. Apps opening, quitting or coming to the front, and the pointer nearing the bar, still make it look within a second or so.
 
 ### AlloyBar — Personal Non-Commercial Fork (`3.4.7-alloybar.8`, build `118`)
 Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signing, `AppInfo.selfUpdatesDisabled = true`) in compliance with `TRADEMARKS.md`. Intended for personal, non-commercial use only. **Originally based on Vorssaint `v3.4.7` (GPL-3.0-or-later)**, integrating Textream `v1.8.0` (MIT), Blood `v0.0.25` (MIT), and Rust `1.97.1`.

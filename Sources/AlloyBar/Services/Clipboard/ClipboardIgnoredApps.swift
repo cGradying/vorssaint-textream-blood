@@ -136,7 +136,14 @@ final class ClipboardIgnoredApps: ObservableObject {
         return source
     }
 
+    /// An app never changes its identifier, and asking for it goes to
+    /// LaunchServices, so the last answer serves while the same app stays in front.
+    private static var lastFrontmost: (app: NSRunningApplication, bundleID: String)?
+
     private static func frontmostBundleID() -> String? {
-        NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        if let lastFrontmost, lastFrontmost.app == app { return lastFrontmost.bundleID }
+        lastFrontmost = app.bundleIdentifier.map { (app, $0) }
+        return lastFrontmost?.bundleID
     }
 }

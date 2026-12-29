@@ -324,9 +324,11 @@ final class NotchService: ObservableObject {
     private var sideRoomGeneration = 0
     private var lastSideRoomActivity: NotchCompactActivity?
     /// What the last tick saw, to read the bar again only when it may differ.
-    private var sideRoomSigns: (owner: pid_t?, ownItems: [CGRect]) = (nil, [])
+    private var sideRoomSigns: (owner: NSRunningApplication?, ownItems: [CGRect], apps: Int) = (nil, [], 0)
     private var sideRoomSettlesAt: TimeInterval = -.infinity
     private var lastSideRoomRead: TimeInterval = -.infinity
+    /// Readings in a row that found nothing moved.
+    private var quietSideRoomReads = 0
     private var lastMeasuredLeading: [pid_t: CGFloat] = [:]
     /// The status windows the CG check last found over the resting footprint.
     private var cgStatusItems: [CGRect] = []
@@ -3992,21 +3994,25 @@ final class NotchService: ObservableObject {
     }
 
     /// A reading asks other apps where their menus and icons are, so a bar
-    /// left alone is read every five seconds, like the hosted items. An app
-    /// switch, a pill changing width or the pointer nearing the bar reads it
-    /// now, and for three more seconds while new menus and icons settle.
+    /// left alone is read every five seconds, like the hosted items, and every
+    /// fifteen once three readings found nothing moved. An app switch, opening
+    /// or quitting, a pill changing width or the pointer nearing the bar reads
+    /// it now, and for three more seconds while new menus and icons settle.
     private func sideRoomTick() {
         let now = ProcessInfo.processInfo.systemUptime
         let screen = geometry.screen, height = geometry.menuBarHeight
-        let owner = NSWorkspace.shared.menuBarOwningApplication?.processIdentifier
+        // Compared as it is: reading even its pid asks LaunchServices again.
+        let owner = NSWorkspace.shared.menuBarOwningApplication
         let ownItems = NotchMenuBarSpace.ownStatusItemFrames?(screen, height) ?? []
         let bar = CGRect(x: screen.minX, y: screen.maxY - height, width: screen.width, height: height)
-        if owner != sideRoomSigns.owner || ownItems != sideRoomSigns.ownItems
+        let apps = NotchStatusItemOwners.shared.changes
+        if owner != sideRoomSigns.owner || ownItems != sideRoomSigns.ownItems || apps != sideRoomSigns.apps
             || bar.insetBy(dx: 0, dy: -8).contains(NSEvent.mouseLocation) {
-            sideRoomSigns = (owner, ownItems)
+            sideRoomSigns = (owner, ownItems, apps)
             sideRoomSettlesAt = now + 3
+            quietSideRoomReads = 0
         }
-        guard now < sideRoomSettlesAt || now - lastSideRoomRead >= 4.5 else { return }
+        guard now < sideRoomSettlesAt || now - lastSideRoomRead >= (quietSideRoomReads < 3 ? 4.5 : 14.5) else { return }
         readSideRooms()
     }
 
@@ -4054,7 +4060,11 @@ final class NotchService: ObservableObject {
             : geometry.restingWings.packsLeading
         // Usually nothing moved since the last look. Assigning the geometry
         // anyway would publish it and draw the whole island again.
-        guard rooms != geometry.measuredSideRooms || wasPacked != geometry.preferPackedLeading else { return }
+        guard rooms != geometry.measuredSideRooms || wasPacked != geometry.preferPackedLeading else {
+            quietSideRoomReads += 1
+            return
+        }
+        quietSideRoomReads = 0
         let previousSize = surfaceSize
         let previousShift = surfaceShift
         geometry.preferPackedLeading = wasPacked

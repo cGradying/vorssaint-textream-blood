@@ -28,7 +28,7 @@ enum NotchQueueSupport {
     static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
         NotchSupport.isEnabled(in: defaults) && AppFeature.notchQueue.isAvailable(in: defaults)
             && defaults.bool(forKey: DefaultsKey.notchQueueEnabled)
-            && NotchSupport.modules(in: defaults).contains(.music)
+            && NotchSupport.shows(.music, in: defaults)
     }
 
     static func decode(_ object: [String: Any], requestID: UUID, playback: NotchPlayback) -> NotchQueueSnapshot? {

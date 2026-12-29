@@ -2803,6 +2803,9 @@ enum NotchTests {
         suite.expect(NotchSupport.idleContent(in: defaults) == .none,
                "the retired controls idle option falls back to nothing")
         defaults.set(NotchIdleContent.none.rawValue, forKey: DefaultsKey.notchIdleContent)
+        suite.expect(NotchModule.allCases.allSatisfy {
+            NotchSupport.shows($0, in: defaults) == NotchSupport.modules(in: defaults).contains($0)
+        }, "asking for one module agrees with the list of them")
         suite.expect(NotchSupport.modules(in: defaults).contains(.mixer), "the full mixer has a direct destination")
         defaults.set(false, forKey: AppFeature.mixer.availabilityKey)
         suite.expect(!NotchSupport.modules(in: defaults).contains(.mixer)

@@ -160,12 +160,16 @@ enum MenuBarStrip {
     }
 
     private static var pills: [String: Pill] = [:]
+    /// Counts the pills that could not take a reading in place, each of which
+    /// needs a new title.
+    private(set) static var replacements = 0
 
     /// Nil when a native kernel could not lay the reading out.
     static func pill(for reading: Reading) -> Pill? {
         if let known = pills[reading.label], known.update(reading) { return known }
         let pill = Pill(reading)
         pills[reading.label] = pill
+        replacements += 1
         return pill
     }
 

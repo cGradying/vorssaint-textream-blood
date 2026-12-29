@@ -5,6 +5,7 @@
 //! `vcore_strip_plan` into a premultiplied BGRA bitmap with the antialiased
 //! edges Core Graphics gave them. One pill is one call with no allocation.
 
+use std::ops::Range;
 use std::slice;
 
 const WORDS: usize = 10;
@@ -33,6 +34,16 @@ impl Shape {
             top: self.top + by,
             radius: (self.radius + by).max(0.0),
         }
+    }
+
+    /// The columns of row `py` that the shape covers whole, corners left out.
+    fn solid(&self, py: usize) -> Range<usize> {
+        let y = py as f64;
+        if y < self.bottom || y + 1.0 > self.top {
+            return 0..0;
+        }
+        let r = self.radius.min((self.right - self.left) / 2.0).min((self.top - self.bottom) / 2.0).max(0.0);
+        (self.left + r).ceil().max(0.0) as usize..(self.right - r).floor().max(0.0) as usize
     }
 
     /// The share of the pixel at `px`, `py` that the shape covers.
@@ -137,12 +148,24 @@ pub fn raster(shapes: &[f64], scale: f64, palette: &[u8], masks: &Masks, canvas:
         };
         let columns = outer.left.max(0.0) as usize..(outer.right.ceil().max(0.0) as usize).min(width);
         for py in outer.bottom.max(0.0) as usize..(outer.top.ceil().max(0.0) as usize).min(height) {
-            for px in columns.clone() {
-                let cover = outer.coverage(px, py) - inner.map_or(0.0, |s| s.coverage(px, py));
+            // Whole pixels need no sampling: a stroke is empty inside.
+            let (filled, hollow) = (outer.solid(py), inner.map_or(0..0, |s| s.solid(py)));
+            let mut px = columns.start;
+            while px < columns.end {
+                if hollow.contains(&px) {
+                    px = hollow.end;
+                    continue;
+                }
+                let cover = if inner.is_none() && filled.contains(&px) {
+                    1.0
+                } else {
+                    outer.coverage(px, py) - inner.map_or(0.0, |s| s.coverage(px, py))
+                };
                 if cover > 0.0 {
                     let at = (height - 1 - py) * stride + px * 4;
                     blend(&mut pixels[at..at + 4], rgb, alpha * cover);
                 }
+                px += 1;
             }
         }
     }
@@ -216,6 +239,20 @@ mod tests {
         assert!((total - std::f64::consts::PI * 100.0).abs() < 1.0, "{total}");
         let out = paint(&[STROKE, 1.0, 1.0, 8.0, 8.0, 0.0, 1.0, 0.0, 1.0, 0.0], &NONE);
         assert_eq!([0, 1, 2, 3, 10].map(|x| alpha(&out, x, 10)), [0, 255, 255, 0, 0]);
+    }
+
+    #[test]
+    fn solid_columns_are_exactly_the_whole_pixels_sampling_finds() {
+        for step in 0..400 {
+            let at = |n: usize| (step * n % 97) as f64 / 7.0;
+            let (left, bottom) = (at(13), at(31));
+            let shape = Shape { left, bottom, right: left + at(57), top: bottom + at(71), radius: at(5) / 3.0 };
+            for py in 0..40 {
+                assert!(shape.solid(py).all(|px| shape.coverage(px, py) == 1.0), "{step} {py}");
+            }
+        }
+        let square = Shape { left: 2.0, bottom: 2.0, right: 18.0, top: 18.0, radius: 3.0 };
+        assert_eq!((square.solid(1), square.solid(2), square.solid(17)), (0..0, 5..15, 5..15));
     }
 
     #[test]

@@ -82,7 +82,7 @@ enum NotchAgentSupport {
     /// island itself is.
     static func sectionShows(in defaults: UserDefaults = .standard) -> Bool {
         AppFeature.notchAgents.isAvailable(in: defaults) && defaults.bool(forKey: DefaultsKey.notchAgentsEnabled)
-            && NotchSupport.modules(in: defaults).contains(.agents)
+            && NotchSupport.shows(.agents, in: defaults)
     }
 
     static func providers(in defaults: UserDefaults = .standard) -> [AgentProvider] {

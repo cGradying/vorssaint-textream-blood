@@ -34,36 +34,38 @@ enum NotchAgentAnimationTests {
             }
             /// The artwork, the dot and the ring, in the order the view adds them.
             func moving() -> CALayer? { view.layer?.sublayers?[pulse ? 2 : 0] }
-            func look() -> (scale: CGFloat, opacity: Float) {
-                (moving()?.transform.m11 ?? 0, moving()?.opacity ?? -1)
+            /// The steps Core Animation plays for one property.
+            func track(_ keyPath: String) -> CAKeyframeAnimation? {
+                let motion = moving()?.animation(forKey: NotchAgentAnimationView.motionKey) as? CAAnimationGroup
+                return motion?.animations?.lazy.compactMap { $0 as? CAKeyframeAnimation }.first { $0.keyPath == keyPath }
             }
             configure()
             expect(!view.isMoving, "unattached agent artwork does not animate")
             container.addSubview(view)
             expect(view.isMoving, "visible agent artwork starts its motion")
-            expect(animationCount() == 0,
-                   "agent motion leaves no repeating animation for the window server to draw at the display's rate")
+            let period = pulse ? 1.6 : 2.4
+            let tracks = [track("transform.scale"), track("opacity")].compactMap { $0 }
+            expect(animationCount() == 1 && tracks.count == 2, "one animation carries the motion")
+            expect(tracks.allSatisfy { $0.calculationMode == .discrete && $0.preferredFrameRateRange.maximum <= 15
+                       && Double($0.values?.count ?? .max) <= period * 15 + 0.5 && $0.duration == period },
+                   "agent motion never asks the window server for more than fifteen steps a second")
             let started = view.motionStart
             configure(tint: .red)
             view.layout()
             expect(view.motionStart == started, "agent updates preserve the motion's phase")
-            let period = pulse ? 1.6 : 2.4
-            view.step(at: started)
-            let first = look()
-            view.step(at: started + period / 2)
-            let middle = look()
-            view.step(at: started + period * 1.5)
-            let again = look()
+            func look(_ step: Int) -> (scale: Double, opacity: Double) {
+                (track("transform.scale")?.values?[step] as? Double ?? 0, track("opacity")?.values?[step] as? Double ?? -1)
+            }
+            let first = look(0), middle = look((track("opacity")?.values?.count ?? 0) / 2)
             expect(abs(first.scale - (pulse ? 1 : 0.84)) < 0.001 && abs(first.opacity - (pulse ? 0.6 : 0.7)) < 0.001,
                    "agent motion starts where the animation it replaces did")
             expect(middle.scale > first.scale + 0.1 && (pulse ? middle.opacity < first.opacity : middle.opacity > first.opacity),
                    "both scale and opacity change over the cycle")
-            expect(abs(again.scale - middle.scale) < 0.001 && abs(again.opacity - middle.opacity) < 0.001,
-                   "agent motion retains its original rhythm")
             expect(view.hitTest(.zero) == nil && !view.isAccessibilityElement(),
                    "agent decorations do not intercept clicks or accessibility")
             configure(false)
-            expect(!view.isMoving && look().scale == 1, "idle agents and Reduce Motion stop decorative motion")
+            expect(!view.isMoving && animationCount() == 0 && moving()?.transform.m11 == 1
+                       && moving()?.opacity == (pulse ? 0 : 1), "idle agents and Reduce Motion stop decorative motion")
             configure()
             window.exposed = false
             window.notifyVisibility()

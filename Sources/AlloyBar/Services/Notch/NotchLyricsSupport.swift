@@ -129,7 +129,7 @@ enum NotchLyricsSupport {
     static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
         NotchSupport.isEnabled(in: defaults) && AppFeature.notchLyrics.isAvailable(in: defaults)
             && defaults.bool(forKey: DefaultsKey.notchLyricsEnabled)
-            && NotchSupport.modules(in: defaults).contains(.music)
+            && NotchSupport.shows(.music, in: defaults)
     }
 
     static func onlineEnabled(in defaults: UserDefaults = .standard) -> Bool {

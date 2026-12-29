@@ -332,6 +332,7 @@ final class NotchStatusItemOwners: @unchecked Sendable {
     /// to find that out asks LaunchServices about each one, which cost far
     /// more than reading the menu bar itself.
     private var runningAppsChanged = true
+    private var appChanges = 0
     private var runningAppsObservation: NSKeyValueObservation?
 
     private init() {
@@ -339,9 +340,13 @@ final class NotchStatusItemOwners: @unchecked Sendable {
             guard let self else { return }
             self.lock.lock()
             self.runningAppsChanged = true
+            self.appChanges += 1
             self.lock.unlock()
         }
     }
+
+    /// Counts the times apps opened or quit, which is when icons come and go.
+    var changes: Int { lock.withLock { appChanges } }
 
     /// Fast, synchronous status-item discovery across only GUI/accessory apps
     /// plus system menu-bar hosts (~25 apps, ~30 ms). Immediately discovers
@@ -359,7 +364,9 @@ final class NotchStatusItemOwners: @unchecked Sendable {
         let owners: [pid_t]
         if needsScan {
             var candidates: [pid_t] = []
-            for app in NSWorkspace.shared.runningApplications where !app.isTerminated {
+            // An app that just quit is simply not found below: asking each one
+            // whether it has is a trip to LaunchServices.
+            for app in NSWorkspace.shared.runningApplications {
                 let pid = app.processIdentifier
                 guard pid != ownPID else { continue }
                 if app.activationPolicy != .prohibited

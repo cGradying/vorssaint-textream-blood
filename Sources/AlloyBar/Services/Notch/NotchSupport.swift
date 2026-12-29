@@ -1378,20 +1378,20 @@ enum NotchControlItem: String, CaseIterable, Identifiable {
     func isAvailable(in defaults: UserDefaults = .standard) -> Bool {
         switch self {
         case .volume: return AppFeature.mixer.isAvailable(in: defaults)
-        case .mixer: return AppFeature.mixer.isAvailable(in: defaults) && NotchSupport.modules(in: defaults).contains(.mixer)
+        case .mixer: return AppFeature.mixer.isAvailable(in: defaults) && NotchSupport.shows(.mixer, in: defaults)
         case .brightness: return AppFeature.brightness.isAvailable(in: defaults)
         case .keyboardLight: return AppFeature.brightness.isAvailable(in: defaults) && Self.keyboardLightIsSupported()
         case .keepAwake: return AppFeature.keepAwake.isAvailable(in: defaults)
         case .microphone: return AppFeature.micMute.isAvailable(in: defaults)
         case .screenshot: return AppFeature.screenshot.isAvailable(in: defaults)
         case .recording: return AppFeature.screenRecorder.isAvailable(in: defaults)
-        case .speedTest: return AppFeature.monitorNetwork.isAvailable(in: defaults) && NotchSupport.modules(in: defaults).contains(.system)
+        case .speedTest: return AppFeature.monitorNetwork.isAvailable(in: defaults) && NotchSupport.shows(.system, in: defaults)
         case .commandBar: return AppFeature.commandBar.isAvailable(in: defaults)
         case .scratchpad: return AppFeature.scratchpad.isAvailable(in: defaults)
         case .panel: return true
-        case .music: return NotchSupport.modules(in: defaults).contains(.music)
-        case .timer: return NotchSupport.modules(in: defaults).contains(.timer)
-        case .calendar: return NotchSupport.modules(in: defaults).contains(.calendar)
+        case .music: return NotchSupport.shows(.music, in: defaults)
+        case .timer: return NotchSupport.shows(.timer, in: defaults)
+        case .calendar: return NotchSupport.shows(.calendar, in: defaults)
         }
     }
 }
@@ -1433,7 +1433,7 @@ enum NotchQuickAction: Hashable, Identifiable {
 
     func isAvailable(in defaults: UserDefaults = .standard) -> Bool {
         switch self {
-        case .module(let module): return NotchSupport.modules(in: defaults).contains(module)
+        case .module(let module): return NotchSupport.shows(module, in: defaults)
         case .control(let item): return item.isAvailable(in: defaults)
         default: return true
         }
@@ -1891,20 +1891,28 @@ enum NotchSupport {
     }
 
     static func modules(in defaults: UserDefaults = .standard) -> [NotchModule] {
-        let hidden = Set((defaults.string(forKey: DefaultsKey.notchHiddenModules) ?? "")
-            .split(separator: ",").map(String.init))
         let stored = (defaults.string(forKey: DefaultsKey.notchModuleOrder) ?? "")
             .split(separator: ",").compactMap { NotchModule(rawValue: String($0)) }
         var seen = Set<NotchModule>()
-        return (stored + NotchModule.allCases).filter {
-            seen.insert($0).inserted && !hidden.contains($0.rawValue) && $0.isAvailable(in: defaults)
-                && ($0 != .timer || defaults.bool(forKey: DefaultsKey.notchTimerEnabled))
-                && ($0 != .camera || defaults.bool(forKey: DefaultsKey.notchCameraEnabled))
-                && ($0 != .calendar || defaults.bool(forKey: DefaultsKey.notchCalendarEnabled))
-                && ($0 != .notifications || defaults.bool(forKey: DefaultsKey.notchNotificationsEnabled))
-                && ($0 != .agents || defaults.bool(forKey: DefaultsKey.notchAgentsEnabled))
-                && ($0 != .watch || defaults.bool(forKey: DefaultsKey.notchWatchEnabled))
+        return (stored + NotchModule.allCases).filter { seen.insert($0).inserted && shows($0, in: defaults) }
+    }
+
+    /// Whether `modules` lists this one. The island asks many times a redraw,
+    /// so this reads the settings of one module instead of all of them.
+    static func shows(_ module: NotchModule, in defaults: UserDefaults = .standard) -> Bool {
+        let choice: String?
+        switch module {
+        case .timer: choice = DefaultsKey.notchTimerEnabled
+        case .camera: choice = DefaultsKey.notchCameraEnabled
+        case .calendar: choice = DefaultsKey.notchCalendarEnabled
+        case .notifications: choice = DefaultsKey.notchNotificationsEnabled
+        case .agents: choice = DefaultsKey.notchAgentsEnabled
+        case .watch: choice = DefaultsKey.notchWatchEnabled
+        default: choice = nil
         }
+        return choice.map(defaults.bool(forKey:)) != false && module.isAvailable(in: defaults)
+            && !(defaults.string(forKey: DefaultsKey.notchHiddenModules) ?? "")
+                .split(separator: ",").contains { $0 == module.rawValue }
     }
 
     static func watchesMusicActivity(in defaults: UserDefaults = .standard) -> Bool {
@@ -1912,7 +1920,7 @@ enum NotchSupport {
         // The companion can occupy an otherwise empty resting island. Keep
         // watching playback in that case so a song can take its place.
         let companionOccupiesRest = choice == .none && NotchMascotSupport.isEnabled(in: defaults)
-        return isEnabled(in: defaults) && modules(in: defaults).contains(.music)
+        return isEnabled(in: defaults) && shows(.music, in: defaults)
             && (choice != .none || companionOccupiesRest)
             && (defaults.object(forKey: DefaultsKey.notchShowPlayingMusic) as? Bool ?? true)
     }
@@ -2015,7 +2023,7 @@ enum NotchSupport {
         switch content {
         case .none: return true
         case .battery: return AppFeature.monitorPower.isAvailable(in: defaults)
-        case .music: return modules(in: defaults).contains(.music)
+        case .music: return shows(.music, in: defaults)
         case .agents: return NotchAgentSupport.sectionShows(in: defaults)
         }
     }
@@ -2082,9 +2090,9 @@ enum NotchSupport {
         case .watch: return NotchWatchSupport.isEnabled(in: defaults)
         case .accessory: return NotchAccessorySupport.isEnabled(in: defaults)
         case .download: return AppFeature.notchDownloads.isAvailable(in: defaults)
-            && modules(in: defaults).contains(.downloads)
+            && shows(.downloads, in: defaults)
         case .agents: return AppFeature.notchAgents.isAvailable(in: defaults)
-            && modules(in: defaults).contains(.agents)
+            && shows(.agents, in: defaults)
         case .systemNotification: return NotchNotificationSupport.isEnabled(in: defaults)
         case .keyboardLight: return AppFeature.brightness.isAvailable(in: defaults)
         case .volume: return AppFeature.mixer.isAvailable(in: defaults)
@@ -2094,12 +2102,12 @@ enum NotchSupport {
                 && defaults.bool(forKey: DefaultsKey.brightnessControlEnabled)
         case .battery: return AppFeature.monitorPower.isAvailable(in: defaults)
         case .clipboard:
-            return modules(in: defaults).contains(.clipboard)
+            return shows(.clipboard, in: defaults)
                 && defaults.bool(forKey: DefaultsKey.clipboardHistoryEnabled)
         case .capture:
             return AppFeature.screenshot.isAvailable(in: defaults)
-                && modules(in: defaults).contains(.captures)
-        case .track: return modules(in: defaults).contains(.music)
+                && shows(.captures, in: defaults)
+        case .track: return shows(.music, in: defaults)
         // A layout notice needs no feature of its own, only its own toggle.
         case .inputSource: return true
         }
@@ -2107,13 +2115,13 @@ enum NotchSupport {
 
     static func routesClipboardWindow(in defaults: UserDefaults = .standard) -> Bool {
         isEnabled(in: defaults) && defaults.bool(forKey: DefaultsKey.notchClipboardWindow)
-            && modules(in: defaults).contains(.clipboard)
+            && shows(.clipboard, in: defaults)
     }
 
     /// Whether the island is on and shows its Files module, whichever window
     /// the user chose for the shelf.
     static func showsFiles(in defaults: UserDefaults = .standard) -> Bool {
-        isEnabled(in: defaults) && modules(in: defaults).contains(.files)
+        isEnabled(in: defaults) && shows(.files, in: defaults)
     }
 
     static func routesShelf(in defaults: UserDefaults = .standard) -> Bool {
@@ -2126,13 +2134,13 @@ enum NotchSupport {
 
     static func routesCaptureControls(in defaults: UserDefaults = .standard) -> Bool {
         isEnabled(in: defaults) && defaults.bool(forKey: DefaultsKey.notchCaptureControls)
-            && modules(in: defaults).contains(.captures)
+            && shows(.captures, in: defaults)
     }
 
     static func routesQuickPanel(in defaults: UserDefaults = .standard) -> Bool {
         isEnabled(in: defaults) && defaults.bool(forKey: DefaultsKey.notchQuickPanel)
             && AppFeature.quickLauncher.isAvailable(in: defaults)
-            && modules(in: defaults).contains(.tools)
+            && shows(.tools, in: defaults)
     }
 
     static func routesAppPanel(in defaults: UserDefaults = .standard) -> Bool {
@@ -2141,7 +2149,7 @@ enum NotchSupport {
 
     static func routesScratchpad(in defaults: UserDefaults = .standard) -> Bool {
         isEnabled(in: defaults) && (defaults.object(forKey: DefaultsKey.notchScratchpad) as? Bool ?? true)
-            && modules(in: defaults).contains(.scratchpad)
+            && shows(.scratchpad, in: defaults)
     }
 
     /// A notice the pointer holds open is being read. Only the same kind of
