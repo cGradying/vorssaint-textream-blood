@@ -7,6 +7,70 @@ import ApplicationServices
 /// Geometry only: never reads menu titles, opens menus or requests permission.
 /// Run off-main. Missing geometry fails closed rather than covering a menu.
 enum NotchMenuBarSpace {
+    /// Main-thread snapshot of AlloyBar's own visible status items, which
+    /// requires no Accessibility permission.
+    static var ownStatusItemFrames: ((CGRect, CGFloat) -> [CGRect])?
+
+    struct SideRoomReading {
+        let rooms: NotchMenuBarSideRooms
+        let hasMenuItems: Bool
+    }
+
+    /// Independent leading/trailing clearance around the camera.
+    /// On macOS 27 this reads `com.apple.MenuBarAgent` slots directly so a
+    /// background process spawning never causes `NotchStatusItemOwners` to fail closed.
+    /// When `allowPartialWithoutAccessibility` is true, AlloyBar's own status items
+    /// and any visible CG status windows still protect the right wing even before
+    /// Accessibility permission is granted.
+    static func measureSideRooms(pid: pid_t?, geometry: NotchGeometry, primaryTop: CGFloat,
+                                 ownWindow: Int, ownStatusItems: [CGRect] = [],
+                                 allowPartialWithoutAccessibility: Bool = false,
+                                 hasAccessibility: () -> Bool = AXIsProcessTrusted) -> SideRoomReading? {
+        let bar = CGRect(x: geometry.screen.minX, y: geometry.screen.maxY - geometry.menuBarHeight,
+                         width: geometry.screen.width, height: geometry.menuBarHeight)
+        var statusItems = ownStatusItems
+        if let cg = clickableStatusItems(screen: geometry.screen, barHeight: geometry.menuBarHeight,
+                                         primaryTop: primaryTop, ownWindow: ownWindow,
+                                         physicalCamera: geometry.physicalCamera) {
+            statusItems += cg.map(\.frame)
+        }
+        guard hasAccessibility() else {
+            guard allowPartialWithoutAccessibility else { return nil }
+            guard let rooms = NotchMenuBarLayout.measuredSideRooms(
+                screen: geometry.screen, cameraWidth: geometry.cameraWidth,
+                barHeight: geometry.menuBarHeight, menuItems: [],
+                statusItems: statusItems, physicalCamera: geometry.physicalCamera,
+                requireMenuItems: false) else { return nil }
+            return SideRoomReading(rooms: rooms, hasMenuItems: false)
+        }
+        let reader = NotchMenuBarAXReader(primaryTop: primaryTop)
+        var menuItems: [CGRect] = []
+        if let pid {
+            let app = AXUIElementCreateApplication(pid)
+            if let menu = reader.element(app, kAXMenuBarAttribute),
+               let items = reader.children(menu), !items.isEmpty,
+               let frames = NotchMenuBarLayout.completeFrames(items, limit: 64, read: reader.frame) {
+                menuItems = frames
+            }
+        }
+        let hasMenuItems = menuItems.contains(where: { !$0.intersection(bar).isEmpty })
+        let requiresExtras: Bool
+        if #available(macOS 27, *) { requiresExtras = true } else { requiresExtras = false }
+        if requiresExtras {
+            let hosted = hostedStatusItems(bars: [0: bar], primaryTop: primaryTop)[0] ?? []
+            statusItems += hosted
+        } else if let extras = NotchStatusItemOwners.shared.frames(reader: reader, modernBar: nil) {
+            statusItems += extras
+        }
+        if !hasMenuItems && !allowPartialWithoutAccessibility { return nil }
+        guard let rooms = NotchMenuBarLayout.measuredSideRooms(
+            screen: geometry.screen, cameraWidth: geometry.cameraWidth,
+            barHeight: geometry.menuBarHeight, menuItems: menuItems,
+            statusItems: statusItems, physicalCamera: geometry.physicalCamera,
+            requireMenuItems: !allowPartialWithoutAccessibility) else { return nil }
+        return SideRoomReading(rooms: rooms, hasMenuItems: hasMenuItems)
+    }
+
     static func measure(pid: pid_t, geometry: NotchGeometry, primaryTop: CGFloat,
                         ownWindow: Int, hasAccessibility: () -> Bool = AXIsProcessTrusted) -> CGFloat? {
         guard hasAccessibility() else { return nil }

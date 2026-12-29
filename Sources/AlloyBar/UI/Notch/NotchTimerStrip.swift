@@ -37,36 +37,81 @@ struct NotchTimerStrip: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            Button {
-                if companion == .calendar { service.openCountdownEvent() }
-                else { service.openActivity(companion?.module ?? .timer) }
-            } label: {
-                Group {
-                    if geometry.compactActivityWingWidth >= 28 {
-                        if let companion {
-                            NotchCompanionMark(companion: companion, geometry: geometry)
+        let packsLeading = geometry.compactActivityPacksLeading
+        Group {
+            if packsLeading {
+                HStack(spacing: 0) {
+                    HStack(spacing: NotchLayout.compactPackedSpacing) {
+                        Button {
+                            if companion == .calendar { service.openCountdownEvent() }
+                            else { service.openActivity(companion?.module ?? .timer) }
+                        } label: {
+                            Group {
+                                if let companion {
+                                    NotchCompanionMark(companion: companion, geometry: geometry)
+                                } else {
+                                    Image(systemName: timer.session.completed ? "checkmark.circle"
+                                          : timer.session.isPaused ? "pause.circle" : timer.session.countsUp ? "stopwatch" : "timer")
+                                        .font(.system(size: iconSize, weight: .medium))
+                                        .foregroundStyle(.orange)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(companion.map { NotchCompanionMark.label($0, language: l10n.language) }
+                                            ?? FeatureStrings.notchActivities(l10n.language).phase(timer.session.phase))
+                        if timer.session.isRunning {
+                            TimelineView(.periodic(from: Date(timeIntervalSinceNow: NotchTimerSupport.tickScheduleOffset(
+                                for: timer.session, at: timer.now)), by: 1)) { _ in packedReading }
                         } else {
-                            Image(systemName: timer.session.completed ? "checkmark.circle"
-                                  : timer.session.isPaused ? "pause.circle" : timer.session.countsUp ? "stopwatch" : "timer")
-                                .font(.system(size: iconSize, weight: .medium))
-                                .foregroundStyle(.orange)
+                            packedReading
                         }
                     }
+                    .padding(.leading, iconInset)
+                    .padding(.trailing, NotchTimerSupport.stripCameraGap)
+                    .frame(width: geometry.compactActivityLeadingWingWidth,
+                           height: geometry.compactActivityContentHeight,
+                           alignment: .leading)
+                    .clipped()
+                    Color.clear.frame(width: geometry.compactActivityCameraGap)
                 }
-                .padding(.leading, iconInset)
-                .frame(width: geometry.compactActivityWingWidth, height: geometry.compactActivityContentHeight,
+                .frame(width: geometry.compactActivitySize.width,
+                       height: geometry.compactActivityContentHeight,
                        alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .accessibilityLabel(companion.map { NotchCompanionMark.label($0, language: l10n.language) }
-                                ?? FeatureStrings.notchActivities(l10n.language).phase(timer.session.phase))
-            Color.clear.frame(width: geometry.compactActivityCameraGap)
-            if timer.session.isRunning {
-                TimelineView(.periodic(from: Date(timeIntervalSinceNow: NotchTimerSupport.tickScheduleOffset(
-                    for: timer.session, at: timer.now)), by: 1)) { _ in reading }
+                .offset(x: geometry.compactActivitySurfaceShift)
             } else {
-                reading
+                HStack(spacing: 0) {
+                    Button {
+                        if companion == .calendar { service.openCountdownEvent() }
+                        else { service.openActivity(companion?.module ?? .timer) }
+                    } label: {
+                        Group {
+                            if geometry.compactActivityWingWidth >= 28 {
+                                if let companion {
+                                    NotchCompanionMark(companion: companion, geometry: geometry)
+                                } else {
+                                    Image(systemName: timer.session.completed ? "checkmark.circle"
+                                          : timer.session.isPaused ? "pause.circle" : timer.session.countsUp ? "stopwatch" : "timer")
+                                        .font(.system(size: iconSize, weight: .medium))
+                                        .foregroundStyle(.orange)
+                                }
+                            }
+                        }
+                        .padding(.leading, iconInset)
+                        .frame(width: geometry.compactActivityWingWidth, height: geometry.compactActivityContentHeight,
+                               alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(companion.map { NotchCompanionMark.label($0, language: l10n.language) }
+                                        ?? FeatureStrings.notchActivities(l10n.language).phase(timer.session.phase))
+                    Color.clear.frame(width: geometry.compactActivityCameraGap)
+                    if timer.session.isRunning {
+                        TimelineView(.periodic(from: Date(timeIntervalSinceNow: NotchTimerSupport.tickScheduleOffset(
+                            for: timer.session, at: timer.now)), by: 1)) { _ in reading }
+                    } else {
+                        reading
+                    }
+                }
             }
         }
         .frame(height: geometry.compactActivityContentHeight)
@@ -74,6 +119,25 @@ struct NotchTimerStrip: View {
         .padding(.top, geometry.compactActivityTopPadding)
         .buttonStyle(.plain)
         .accessibilityHint(FeatureStrings.notch(l10n.language).open)
+    }
+
+    private var packedReading: some View {
+        let now = timer.now
+        let text = NotchTimerSupport.compactText(for: timer.session, at: now,
+                                                 locale: Locale(identifier: l10n.language.rawValue))
+        return Button { service.openActivity(.timer) } label: {
+            Text(text)
+                .font(.system(size: textSize, weight: .medium)).monospacedDigit()
+                .foregroundStyle(.orange)
+                .lineLimit(1).minimumScaleFactor(0.65)
+                .modifier(NotchRollingDigits(value: text, countsDown: !timer.session.countsUp, everySecond: false))
+                .onChange(of: NotchAgentSupport.readingShape(text)) { _, _ in
+                    DispatchQueue.main.async { service.refreshPresentation() }
+                }
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(FeatureStrings.notchActivities(l10n.language).phase(timer.session.phase))
+        .accessibilityValue(NotchTimerSupport.clockText(for: timer.session, at: now))
     }
 
     private var reading: some View {
