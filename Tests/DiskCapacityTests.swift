@@ -47,6 +47,8 @@ enum DiskCapacityTests {
         static var metadataReads = 0
         static let metadataRefreshInterval: TimeInterval = 30
         static let backgroundMetadataRefreshInterval: TimeInterval = 3600
+        static let purgeableRefreshInterval: TimeInterval = 60
+        var purgeableCache: [String: (bytes: UInt64, readAt: TimeInterval)] = [:]
         var metadataCache: [String: (metadata: Sampler.DiskMetadata, updatedAt: TimeInterval, isFull: Bool)] = [:]
 
         static func diskutilInfo(for path: String) -> Sampler.DiskMetadata {
@@ -86,7 +88,8 @@ enum DiskCapacityTests {
 
         func sample(_ volumes: [URL]) -> DiskReading {
             Fixture.volumes = volumes
-            now += 1
+            // Past the interval the purge estimate is reused for.
+            now += 61
             return sampler.sample(now: now, refreshMetadata: false)
         }
         func lowDisk(_ reading: DiskReading?) -> String? {
@@ -138,6 +141,24 @@ enum DiskCapacityTests {
                      && purgeable.devices.first?.purgeableBytes == 180_000_000_000,
                      "APFS retains reclaimable space without subtracting it from physical usage")
         suite.expect(lowDisk(purgeable) == nil, "reclaimable space still prevents a premature APFS alert")
+
+        Fixture.importantReads = []
+        internalVolume.values.volumeAvailableCapacity = 15_000_000_000
+        now += 30
+        let soon = sampler.sample(now: now, refreshMetadata: false)
+        Fixture.volumes = [internalVolume]
+        let written = sampler.sample(now: now, refreshMetadata: false)
+        suite.expect(Fixture.importantReads.isEmpty && soon.devices.first?.freeBytes == 200_000_000_000
+                     && written.devices.first?.freeBytes == 195_000_000_000
+                     && written.devices.first?.usedBytes == 985_000_000_000,
+                     "within a minute the purge service is left alone while written files still count")
+        var swapped = internalVolume
+        swapped.values.volumeUUIDString = "another-volume"
+        swapped.values.volumeAvailableCapacityForImportantUsage = 15_000_000_000
+        Fixture.volumes = [swapped]
+        suite.expect(sampler.sample(now: now, refreshMetadata: false).devices.first?.freeBytes == 15_000_000_000,
+                     "another disk at the same path never inherits the first one's estimate")
+        internalVolume.values.volumeAvailableCapacity = 20_000_000_000
 
         let mixed = sample([external, internalVolume])
         suite.expect(mixed.devices.first?.name == "Internal" && lowDisk(mixed) == "External",

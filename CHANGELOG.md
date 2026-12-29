@@ -19,6 +19,8 @@ Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signin
 - **Mission Control check moved to Rust (`window_probe.rs`):** it lists window numbers first and describes only the few that matter, for half the CPU time per check (82 µs to 39 µs).
 - A drag asks which window it belongs to once instead of on every move.
 - The pills' three-step redraw animation is gone.
+- **Less work at rest:** the island reads the menu bar every five seconds unless something changed, without asking about every running app; the purge service is asked for reclaimable disk space once a minute; settled agent logs and accessories without a battery are skipped. Typical CPU use with the panel closed fell from about 3.4% to 1.4% (M5, one display).
+- The working agent's mark is drawn 15 times a second instead of 30.
 
 ### AlloyBar — Personal Non-Commercial Fork (`3.4.7-alloybar.8`, build `118`)
 Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signing, `AppInfo.selfUpdatesDisabled = true`) in compliance with `TRADEMARKS.md`. Intended for personal, non-commercial use only. **Originally based on Vorssaint `v3.4.7` (GPL-3.0-or-later)**, integrating Textream `v1.8.0` (MIT), Blood `v0.0.25` (MIT), and Rust `1.97.1`.

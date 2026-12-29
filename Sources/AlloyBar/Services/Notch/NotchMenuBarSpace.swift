@@ -325,10 +325,23 @@ final class NotchStatusItemOwners: @unchecked Sendable {
         "com.apple.Siri",
         "com.apple.TextInputMenuAgent"
     ]
-    private static let fastCacheInterval: TimeInterval = 12
+    private static let fastCacheInterval: TimeInterval = 60
     private var fastOwners: [pid_t] = []
-    private var fastRunningPIDs: Set<pid_t> = []
     private var fastScannedAt = Date.distantPast
+    /// Set when an app opens or quits. Reading a property of every running app
+    /// to find that out asks LaunchServices about each one, which cost far
+    /// more than reading the menu bar itself.
+    private var runningAppsChanged = true
+    private var runningAppsObservation: NSKeyValueObservation?
+
+    private init() {
+        runningAppsObservation = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _, _ in
+            guard let self else { return }
+            self.lock.lock()
+            self.runningAppsChanged = true
+            self.lock.unlock()
+        }
+    }
 
     /// Fast, synchronous status-item discovery across only GUI/accessory apps
     /// plus system menu-bar hosts (~25 apps, ~30 ms). Immediately discovers
@@ -336,27 +349,24 @@ final class NotchStatusItemOwners: @unchecked Sendable {
     /// tick and retains previously known owners across transient AX timeouts.
     fileprivate func bestEffortFrames(reader: NotchMenuBarAXReader) -> [CGRect] {
         let ownPID = getpid()
-        let apps = NSWorkspace.shared.runningApplications
-        let currentPIDs = Set(apps.map(\.processIdentifier))
-        var candidates: [pid_t] = []
-        for app in apps where !app.isTerminated {
-            let pid = app.processIdentifier
-            guard pid != ownPID else { continue }
-            if app.activationPolicy != .prohibited
-                || app.bundleIdentifier.map(Self.fastSystemExtraBundleIDs.contains) == true {
-                candidates.append(pid)
-            }
-        }
-
         lock.lock()
         let cached = fastOwners
-        let cachedPIDs = fastRunningPIDs
-        let elapsed = Date().timeIntervalSince(fastScannedAt)
+        let needsScan = cached.isEmpty || runningAppsChanged
+            || Date().timeIntervalSince(fastScannedAt) > Self.fastCacheInterval
+        if needsScan { runningAppsChanged = false }
         lock.unlock()
 
         let owners: [pid_t]
-        let needsScan = cached.isEmpty || currentPIDs != cachedPIDs || elapsed > Self.fastCacheInterval
         if needsScan {
+            var candidates: [pid_t] = []
+            for app in NSWorkspace.shared.runningApplications where !app.isTerminated {
+                let pid = app.processIdentifier
+                guard pid != ownPID else { continue }
+                if app.activationPolicy != .prohibited
+                    || app.bundleIdentifier.map(Self.fastSystemExtraBundleIDs.contains) == true {
+                    candidates.append(pid)
+                }
+            }
             let previous = Set(cached)
             var found: [pid_t] = []
             for pid in candidates where reader.timeRemaining > 0.02 {
@@ -372,7 +382,6 @@ final class NotchStatusItemOwners: @unchecked Sendable {
             }
             lock.lock()
             fastOwners = found
-            fastRunningPIDs = currentPIDs
             fastScannedAt = Date()
             lock.unlock()
             owners = found

@@ -18,7 +18,9 @@ final class NotchAgentAnimationView: NSView {
     private var animates = false
     private var visibilityObserver: NSObjectProtocol?
     private(set) var motionStart: CFTimeInterval = 0
-    private lazy var clock = NotchDecorativeClock { [weak self] time in self?.step(at: time) }
+    /// Half the usual rate: the mark breathes by two points over more than a
+    /// second, and it can keep going for as long as an agent works.
+    private lazy var clock = NotchDecorativeClock(rate: 15) { [weak self] time in self?.step(at: time) }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)

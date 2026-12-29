@@ -401,6 +401,7 @@ final class AgentUsageService: ObservableObject {
         poller?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .distantFuture)
+        var polls = 0
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             defer { self.syncPolling() }
@@ -415,7 +416,10 @@ final class AgentUsageService: ObservableObject {
                 stopped = true
             }
             // After the logs, so a turn its last lines ended ends as usual.
-            guard self.closeEndedTurns(self.watchedRoots) || read || stopped else { return }
+            // Each look opens every session file, so only one poll in three does.
+            polls &+= 1
+            let ended = polls % 3 == 0 && self.closeEndedTurns(self.watchedRoots)
+            guard ended || read || stopped else { return }
             self.checkLimits()
             self.schedulePublish()
         }
@@ -456,7 +460,18 @@ final class AgentUsageService: ObservableObject {
         }
         var changed = false
         let cursorRoot = watchedRoots.first { $0.provider == .cursor }?.url
-        for (path, cursor) in cursors {
+        // Most logs are old and settled. Telling those apart by date first
+        // spares hashing every path on every look.
+        func isDue(_ cursor: AgentLogCursor) -> Bool {
+            cursor.provider == .cursor || cursor.cursorPrefix.needsVerification
+                || now.timeIntervalSince(cursor.modified) < window
+        }
+        var due: [(String, AgentLogCursor)] = []
+        for (path, cursor) in cursors where isDue(cursor) { due.append((path, cursor)) }
+        for path in working {
+            if let cursor = cursors[path], !isDue(cursor) { due.append((path, cursor)) }
+        }
+        for (path, cursor) in due {
             if cursor.provider == .cursor && (cursorRoot == nil || cursor.cursorAccess?.root.path != cursorRoot?.path) {
                 cursors[path] = nil
                 store.forget(files: [path])
