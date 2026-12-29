@@ -430,32 +430,6 @@ enum NotchMusicVisibilityTests {
                      && service.compactGeometry(for: .calendar).compactActivityWingWidth == 72,
                      "an event beside music takes the wings its pair needs, and alone keeps room for its title")
 
-        // Icons right beside the camera: both halves of the strip move to the
-        // other side, and the island ends where the camera does.
-        let centred = service.surfaceSize
-        let wing = service.compactActivityGeometry.compactActivityWingWidth
-        service.geometry.sideRooms = NotchNoticeWings(leading: 500, trailing: wing)
-        suite.expect(service.compactActivityGeometry.lean == nil && service.surfaceShift == 0,
-                     "a strip that covers nothing stays centred on the camera")
-        service.geometry.sideRooms = NotchNoticeWings(leading: 500, trailing: wing - 1)
-        let screenMiddle = service.geometry.screen.midX
-        var presented = service.geometry
-        presented.surfaceShift = service.surfaceShift
-        suite.expect(service.compactActivityGeometry.lean == .leading && service.surfaceSize == centred
-                     && presented.frame(for: service.surfaceSize).maxX == screenMiddle + service.geometry.cameraWidth / 2,
-                     "a strip reaching a status item leans away from it at the size it had")
-        suite.expect(service.compactActivityGeometry.leanShift == service.surfaceShift,
-                     "and what it shows moves with it")
-        service.hoverEmphasized = true
-        suite.expect(service.surfaceSize.width == centred.width, "and does not swell back over it under the pointer")
-        service.hoverEmphasized = false
-        service.geometry.compactSideRoom = 0
-        suite.expect(service.compactActivityGeometry.compactActivityWingWidth == wing,
-                     "an island that may not cover the menus keeps its strip on the free side")
-        service.geometry.sideRooms = nil
-        suite.expect(service.compactActivityGeometry.compactActivityWingWidth == 0 && service.surfaceShift == 0,
-                     "without a measurement nothing leans")
-
         service.geometry.compactSideRoom = 160
         service.calendarStripWing = 180
         suite.expect(service.compactGeometry(for: .calendar).compactActivityWingWidth == 120,

@@ -252,7 +252,6 @@ struct NotchDownloadStrip: View {
         let item = downloads.items.first { $0.active && !$0.completed }
         Button { service.openActivity(.downloads) } label: {
             HStack(spacing: 0) {
-                NotchCameraGap(geometry, .start)
                 HStack(spacing: 6) {
                     if geometry.compactActivityWingWidth >= 40 {
                         Image(systemName: "arrow.down.circle.fill").font(.system(size: iconSize))
@@ -267,7 +266,7 @@ struct NotchDownloadStrip: View {
                 // Each wing anchors to its own edge, so the silhouette's curve
                 // decides the margin instead of the content's own width.
                 .frame(width: geometry.compactActivityWingWidth, alignment: .leading).clipped()
-                NotchCameraGap(geometry, .middle)
+                Color.clear.frame(width: geometry.compactActivityCameraGap)
                 HStack(spacing: 6) {
                     // The name widens both wings; the bar fills the side the
                     // percentage alone would leave as a band of black.
@@ -291,7 +290,6 @@ struct NotchDownloadStrip: View {
                 .padding(.trailing, geometry.compactActivityWingWidth >= 36
                                     ? NotchDownloadSupport.percentInset(in: geometry) : 0)
                 .frame(width: geometry.compactActivityWingWidth, alignment: .trailing).clipped()
-                NotchCameraGap(geometry, .end)
             }
             .frame(height: geometry.compactActivityContentHeight)
             .padding(.horizontal, geometry.compactActivityHorizontalPadding)

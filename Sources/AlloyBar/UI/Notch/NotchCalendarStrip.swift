@@ -120,7 +120,6 @@ struct NotchCalendarStrip: View {
                            now: Date, showsJoin: Bool) -> some View {
         let inset = geometry.compactActivityEdgeInset(boxHeight: 9, radius: 0)
         return HStack(spacing: 0) {
-            NotchCameraGap(geometry, .start)
             Button { service.openCountdownEvent() } label: {
                 HStack(spacing: NotchCalendarSupport.stripTitleSpacing) {
                     Self.dot(countdown.event)
@@ -135,7 +134,7 @@ struct NotchCalendarStrip: View {
                 .contentShape(Rectangle())
             }
             .modifier(countdownAccessibility(countdown, title: title, now: now, showsJoin: false))
-            NotchCameraGap(geometry, .middle)
+            Color.clear.frame(width: geometry.compactActivityCameraGap)
             HStack(spacing: NotchCalendarSupport.stripJoinSpacing) {
                 if showsJoin { joinControl }
                 Button { service.openCountdownEvent() } label: {
@@ -157,7 +156,6 @@ struct NotchCalendarStrip: View {
             .padding(.trailing, inset)
             .frame(width: geometry.compactActivityWingWidth, height: geometry.compactActivityContentHeight,
                    alignment: .leading)
-            NotchCameraGap(geometry, .end)
         }
         .frame(width: geometry.compactActivitySize.width - geometry.compactActivityHorizontalPadding * 2,
                height: geometry.compactActivityContentHeight)
@@ -170,7 +168,6 @@ struct NotchCalendarStrip: View {
         let footer = geometry.compactActivityUsesFooter
         let markInset = NotchCompanionMark.inset(companion, geometry: geometry)
         return HStack(spacing: 0) {
-            NotchCameraGap(geometry, .start)
             Button { service.openActivity(companion.module) } label: {
                 Group {
                     if geometry.compactActivityWingWidth >= 28 {
@@ -184,7 +181,7 @@ struct NotchCalendarStrip: View {
             }
             .accessibilityLabel(NotchCompanionMark.label(companion, language: l10n.language))
             .accessibilityHint(FeatureStrings.notch(l10n.language).open)
-            NotchCameraGap(geometry, .middle)
+            Color.clear.frame(width: geometry.compactActivityCameraGap)
             HStack(spacing: NotchCalendarSupport.stripJoinSpacing) {
                 if showsJoin { joinControl }
                 Button { service.openCountdownEvent() } label: {
@@ -197,7 +194,6 @@ struct NotchCalendarStrip: View {
             .padding(.trailing, footer ? rowInset : geometry.compactActivityEdgeInset(boxHeight: 9, radius: 0))
             .frame(width: geometry.compactActivityWingWidth, height: geometry.compactActivityContentHeight,
                    alignment: .trailing)
-            NotchCameraGap(geometry, .end)
         }
     }
 

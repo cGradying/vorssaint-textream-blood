@@ -333,7 +333,6 @@ enum NotchPresentationRefreshContract {
         var menuSpaceSyncs = 0
         func syncMenuSpaceMonitoring() { menuSpaceSyncs += 1 }
         func syncHostedStatusMonitoring() {}
-        func syncSideRooms() {}
         var menuSpaceRoom: CGFloat?
         var statusItemOverlap = false
         var displayID: CGDirectDisplayID? = 1

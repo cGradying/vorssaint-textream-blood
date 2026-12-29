@@ -41,7 +41,6 @@ struct NotchAgentStrip: View {
         let textInset = !geometry.compactActivityUsesFooter
             ? geometry.compactActivityEdgeInset(boxHeight: textSize * 0.72, radius: 0) : 0
         HStack(spacing: 0) {
-            NotchCameraGap(geometry, .start)
             Button { service.openActivity(.agents) } label: {
                 HStack(spacing: 1) {
                     if geometry.compactActivityWingWidth >= 28 {
@@ -53,7 +52,7 @@ struct NotchAgentStrip: View {
                        alignment: .leading)
                 .contentShape(Rectangle())
             }
-            NotchCameraGap(geometry, .middle)
+            Color.clear.frame(width: geometry.compactActivityCameraGap)
             Button { service.openActivity(.agents) } label: {
                 Group {
                     if geometry.compactActivityWingWidth >= 42 {
@@ -79,7 +78,6 @@ struct NotchAgentStrip: View {
                        alignment: .trailing)
                 .contentShape(Rectangle())
             }
-            NotchCameraGap(geometry, .end)
         }
         .frame(height: geometry.compactActivityContentHeight)
         .padding(.horizontal, geometry.compactActivityHorizontalPadding)
