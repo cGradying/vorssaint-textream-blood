@@ -405,15 +405,17 @@ struct NotchWatchStrip: View {
     var body: some View {
         Button { service.openActivity(.watch) } label: {
             HStack(spacing: 0) {
+                NotchCameraGap(geometry, .start)
                 NotchWatchEye(size: iconSize, hidden: watch.state == .hidden)
                     .padding(.leading, iconInset)
                     .frame(width: geometry.compactActivityWingWidth, alignment: .leading)
                     .opacity(geometry.compactActivityWingWidth >= 28 ? 1 : 0)
-                Color.clear.frame(width: geometry.compactActivityCameraGap)
+                NotchCameraGap(geometry, .middle)
                 reading
                     .padding(.trailing, textInset)
                     .frame(width: geometry.compactActivityWingWidth, alignment: .trailing)
                     .clipped()
+                NotchCameraGap(geometry, .end)
             }
             .frame(height: geometry.compactActivityContentHeight)
             .padding(.horizontal, geometry.compactActivityHorizontalPadding)

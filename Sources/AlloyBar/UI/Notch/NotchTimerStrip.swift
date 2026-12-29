@@ -38,6 +38,7 @@ struct NotchTimerStrip: View {
 
     var body: some View {
         HStack(spacing: 0) {
+            NotchCameraGap(geometry, .start)
             Button {
                 if companion == .calendar { service.openCountdownEvent() }
                 else { service.openActivity(companion?.module ?? .timer) }
@@ -61,13 +62,14 @@ struct NotchTimerStrip: View {
             }
             .accessibilityLabel(companion.map { NotchCompanionMark.label($0, language: l10n.language) }
                                 ?? FeatureStrings.notchActivities(l10n.language).phase(timer.session.phase))
-            Color.clear.frame(width: geometry.compactActivityCameraGap)
+            NotchCameraGap(geometry, .middle)
             if timer.session.isRunning {
                 TimelineView(.periodic(from: Date(timeIntervalSinceNow: NotchTimerSupport.tickScheduleOffset(
                     for: timer.session, at: timer.now)), by: 1)) { _ in reading }
             } else {
                 reading
             }
+            NotchCameraGap(geometry, .end)
         }
         .frame(height: geometry.compactActivityContentHeight)
         .padding(.horizontal, geometry.compactActivityHorizontalPadding)

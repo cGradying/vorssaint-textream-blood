@@ -209,7 +209,10 @@ struct NotchView: View {
         } else if let departingMusic = service.departingMusic ?? service.lingeringMusic {
             Group {
                 if floats { NotchCapsuleMusicStrip(service: service, snapshot: departingMusic) }
-                else { NotchMusicStrip(service: service, snapshot: departingMusic) }
+                else {
+                    NotchMusicStrip(service: service, snapshot: departingMusic)
+                        .offset(x: departingMusic.geometry.leanShift)
+                }
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -246,15 +249,19 @@ struct NotchView: View {
             // whose activity just ended leaves, instead of following the
             // service to an island with no activity, where they are empty.
             let geometry = service.compactActivityGeometry
-            switch activity {
-            case .timer: NotchTimerStrip(service: service, displayGeometry: geometry)
-            case .watch: NotchWatchStrip(service: service, displayGeometry: geometry)
-            case .downloads: NotchDownloadStrip(service: service, displayGeometry: geometry)
-            case .agents: NotchAgentStrip(service: service, displayGeometry: geometry)
-            case .calendar: NotchCalendarStrip(service: service, displayGeometry: geometry)
-            case .music: NotchMusicStrip(service: service, displayGeometry: geometry, interactive: true)
-            case .keepAwake: NotchKeepAwakeStrip(service: service, displayGeometry: geometry)
+            Group {
+                switch activity {
+                case .timer: NotchTimerStrip(service: service, displayGeometry: geometry)
+                case .watch: NotchWatchStrip(service: service, displayGeometry: geometry)
+                case .downloads: NotchDownloadStrip(service: service, displayGeometry: geometry)
+                case .agents: NotchAgentStrip(service: service, displayGeometry: geometry)
+                case .calendar: NotchCalendarStrip(service: service, displayGeometry: geometry)
+                case .music: NotchMusicStrip(service: service, displayGeometry: geometry, interactive: true)
+                case .keepAwake: NotchKeepAwakeStrip(service: service, displayGeometry: geometry)
+                }
             }
+            // The island's content is laid out around the camera.
+            .offset(x: geometry.leanShift)
         }
     }
 

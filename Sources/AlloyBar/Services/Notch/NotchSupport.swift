@@ -748,11 +748,12 @@ struct NotchHoverState {
 enum NotchHoverEmphasis {
     /// `reach` is how much further than half the width one side goes, as a
     /// strip naming its song does on its cover's side.
-    static func size(from resting: CGSize, geometry: NotchGeometry, reach: CGFloat = 0) -> CGSize {
+    /// A strip that `leans` has something right beside its short side.
+    static func size(from resting: CGSize, geometry: NotchGeometry, reach: CGFloat = 0, leans: Bool = false) -> CGSize {
         // Keep the pulse inside the measured free menu-bar space on each side.
         let occupiedWing = max(0, (resting.width - geometry.cameraWidth) / 2) + reach
         let freeSide = max(0, (geometry.compactSideRoom ?? 0) - occupiedWing)
-        let growth = min(10, freeSide)
+        let growth = leans ? 0 : min(10, freeSide)
         // A capsule stretches along the bar and stays inside it.
         return CGSize(width: resting.width + growth * 2, height: resting.height + (geometry.floats ? 0 : 5))
     }
@@ -832,7 +833,7 @@ enum NotchMusicStripLayout {
     static func namedWings(title: String?, artist: String?, geometry: NotchGeometry,
                            room: CGFloat) -> NotchNoticeWings? {
         let wing = geometry.compactActivityWingWidth
-        guard wing > 0, !fillsCameraGap(geometry), let title, !title.isEmpty else { return nil }
+        guard wing > 0, geometry.lean == nil, !fillsCameraGap(geometry), let title, !title.isEmpty else { return nil }
         let artist = artist?.trimmingCharacters(in: .whitespaces)
         let named = namedWing(title: title, artist: artist?.isEmpty == false ? artist : nil, geometry: geometry)
         let leading = min(named, geometry.noticeWingWidth(preferred: named), max(0, room).rounded(.down))
@@ -2265,13 +2266,49 @@ struct NotchNoticeWings: Equatable {
     var trailing: CGFloat
     static let zero = NotchNoticeWings(leading: 0, trailing: 0)
     var widest: CGFloat { max(leading, trailing) }
+
+    /// These rooms as measured after `previous`: a loss counts at once, and a
+    /// gain only once it is worth moving the island back for.
+    func settled(from previous: NotchNoticeWings?) -> NotchNoticeWings {
+        guard let previous else { return self }
+        func side(_ old: CGFloat, _ new: CGFloat) -> CGFloat { new > old && new - old < 8 ? old : new }
+        return NotchNoticeWings(leading: side(previous.leading, leading), trailing: side(previous.trailing, trailing))
+    }
+}
+
+/// The side of the camera both halves of an activity's strip move to when
+/// what the menu bar shows on the other side would end up under one of them.
+enum NotchLean {
+    case leading, trailing
+
+    /// Nil while a `wing` fits on each side, and where neither side could
+    /// take both.
+    static func fitting(wing: CGFloat, rooms: NotchNoticeWings) -> NotchLean? {
+        guard wing > 0, wing > min(rooms.leading, rooms.trailing) else { return nil }
+        let side: NotchLean = rooms.leading >= rooms.trailing ? .leading : .trailing
+        return rooms.widest >= wing * 2 ? side : nil
+    }
 }
 
 struct NotchGeometry: Equatable {
     let screen: CGRect
     /// How far the island's centre sits right of the camera's: a closed
-    /// notice reaches further toward its wider side. Zero everywhere else.
+    /// notice reaches further toward its wider side, and a strip can lean.
+    /// Zero everywhere else.
     var surfaceShift: CGFloat = 0
+    /// The free menu bar on each side of the camera, whatever the island is
+    /// allowed to cover; nil until it is measured.
+    var sideRooms: NotchNoticeWings?
+    /// Set on the geometry of a strip drawn entirely on one side.
+    var lean: NotchLean?
+    /// How far a leaning strip's centre sits right of the camera's.
+    var leanShift: CGFloat {
+        switch lean {
+        case .leading: return -compactActivityWingWidth
+        case .trailing: return compactActivityWingWidth
+        case nil: return 0
+        }
+    }
     let cameraWidth: CGFloat
     let physicalCamera: CGRect?
     /// The island's camera region, including optional menu-bar coverage,
@@ -3247,6 +3284,22 @@ enum NotchMenuBarLayout {
         }
         return sideRoom(screen: screen, cameraWidth: cameraWidth, barHeight: barHeight,
                         occupied: menuItems + visibleStatus)
+    }
+
+    /// The free bar on each side of the camera. A slot's own padding is
+    /// clearance enough, and one that only grazes the camera is not beside it.
+    static func sideRooms(screen: CGRect, cameraWidth: CGFloat, barHeight: CGFloat, occupied: [CGRect]) -> NotchNoticeWings {
+        let bar = CGRect(x: screen.minX, y: screen.maxY - barHeight, width: screen.width, height: barHeight)
+        let camera = (left: screen.midX - cameraWidth / 2, right: screen.midX + cameraWidth / 2)
+        var rooms = NotchNoticeWings(leading: camera.left - screen.minX - 8, trailing: screen.maxX - 8 - camera.right)
+        for rect in occupied where bar.contains(CGPoint(x: rect.midX, y: rect.midY)) {
+            if rect.midX < screen.midX, rect.minX < camera.left - minimumExposedReach {
+                rooms.leading = min(rooms.leading, max(0, camera.left - rect.maxX))
+            } else if rect.midX >= screen.midX, rect.maxX > camera.right + minimumExposedReach {
+                rooms.trailing = min(rooms.trailing, max(0, rect.minX - camera.right))
+            }
+        }
+        return rooms
     }
 
     /// Clip an item's hit area to this display's bar. The hardware cutout

@@ -39,6 +39,7 @@ struct NotchKeepAwakeStrip: View {
         let textSize = NotchTimerSupport.stripTextSize(height: height)
         return Button { service.openActivity(NotchCompactActivity.keepAwake.module) } label: {
             HStack(spacing: 0) {
+                NotchCameraGap(geometry, .start)
                 Group {
                     if wing >= 28 {
                         Image(systemName: NotchKeepAwakeSupport.symbol)
@@ -47,7 +48,7 @@ struct NotchKeepAwakeStrip: View {
                 }
                 .padding(.leading, geometry.compactActivityEdgeInset(boxHeight: iconSize, radius: iconSize / 2))
                 .frame(width: wing, height: height, alignment: .leading)
-                Color.clear.frame(width: geometry.compactActivityCameraGap)
+                NotchCameraGap(geometry, .middle)
                 Group {
                     if wing >= 42 {
                         if let end {
@@ -62,6 +63,7 @@ struct NotchKeepAwakeStrip: View {
                 // Digits carry no descenders, so their ink is about the cap height.
                 .padding(.trailing, geometry.compactActivityEdgeInset(boxHeight: textSize * 0.72, radius: 0))
                 .frame(width: wing, height: height, alignment: .trailing)
+                NotchCameraGap(geometry, .end)
             }
             .foregroundStyle(.yellow)
             .frame(height: height)
