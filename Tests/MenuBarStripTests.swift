@@ -26,19 +26,27 @@ enum MenuBarStripTests {
     private static func pixels(_ surface: IOSurface) -> [UInt8] {
         surface.lock(options: .readOnly, seed: nil)
         defer { surface.unlock(options: .readOnly, seed: nil) }
-        return (0..<surface.height).flatMap { row -> [UInt8] in
-            let bytes = UnsafeRawBufferPointer(start: surface.baseAddress + row * surface.bytesPerRow,
-                                               count: surface.width * 4)
-            return stride(from: 0, to: bytes.count, by: 4).flatMap { [bytes[$0 + 2], bytes[$0 + 1], bytes[$0], bytes[$0 + 3]] }
+        let bytes = surface.baseAddress.assumingMemoryBound(to: UInt8.self)
+        var result: [UInt8] = []
+        for row in 0..<surface.height {
+            for column in 0..<surface.width {
+                let at = row * surface.bytesPerRow + column * 4
+                for channel in [2, 1, 0, 3] { result.append(bytes[at + channel]) }
+            }
         }
+        return result
     }
 
     private static func count(_ image: CGImage?, channel: Int) -> Int {
         guard let image else { return 0 }
         let bytes = pixels(image)
-        return stride(from: 0, to: bytes.count, by: 4).filter { at in
-            (0..<3).allSatisfy { $0 == channel ? bytes[at + $0] > 180 : bytes[at + $0] < 60 }
-        }.count
+        var found = 0
+        for at in stride(from: 0, to: bytes.count, by: 4) {
+            let strong = bytes[at + channel] > 180
+            let others = (0..<3).filter { $0 != channel && bytes[at + $0] >= 60 }
+            if strong && others.isEmpty { found += 1 }
+        }
+        return found
     }
 
     static func run(_ suite: TestSuite) {

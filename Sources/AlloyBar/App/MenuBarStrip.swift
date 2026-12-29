@@ -143,8 +143,11 @@ enum MenuBarStrip {
         private func paint(into pixels: UnsafeMutableRawPointer, stride: Int) -> Bool {
             let masks = MenuBarStrip.masks(for: reading)
             // In the order of the inks in `menu_strip.blood`.
-            let palette = (reading.colors + [0xFFFFFF, 0, 0x0E1316, reading.dot ?? 0, 0x38BDF7, 0xFFB340, 0xF472B6]).flatMap {
-                [UInt8($0 >> 16 & 255), UInt8($0 >> 8 & 255), UInt8($0 & 255)]
+            var palette: [UInt8] = []
+            for ink in reading.colors + [0xFFFFFF, 0, 0x0E1316, reading.dot ?? 0, 0x38BDF7, 0xFFB340, 0xF472B6] {
+                palette.append(UInt8(ink >> 16 & 255))
+                palette.append(UInt8(ink >> 8 & 255))
+                palette.append(UInt8(ink & 255))
             }
             return vrs_strip_raster(plan.shapes, plan.shapes.count, Double(scale), palette, palette.count,
                                     masks, masks.count, maskWidth,
@@ -170,8 +173,11 @@ enum MenuBarStrip {
 
     private static func plan(_ reading: Reading) -> Plan? {
         let values = [reading.fraction ?? -1] + reading.detail.map { $0 ?? -1 }
-        let flags: UInt64 = (reading.isLarge ? 1 : 0) | (reading.dot == nil ? 0 : 2) | (reading.charging ? 4 : 0)
-            | (reading.plugged ? 8 : 0) | (reading.warning ? 16 : 0)
+        var flags: UInt64 = reading.isLarge ? 1 : 0
+        if reading.dot != nil { flags |= 2 }
+        if reading.charging { flags |= 4 }
+        if reading.plugged { flags |= 8 }
+        if reading.warning { flags |= 16 }
         let text = [text(reading.label, isValue: false, isLarge: reading.isLarge).width,
                     text(reading.valueText, isValue: true, isLarge: reading.isLarge).width,
                     text("100%", isValue: true, isLarge: reading.isLarge).width]
