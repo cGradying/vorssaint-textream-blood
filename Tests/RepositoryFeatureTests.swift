@@ -1761,7 +1761,7 @@ enum RepositoryFeatureTests {
         suite.expect(!bulkKeys.contains("volumeAvailableCapacityForImportantUsageKey")
                 && bulkKeys.contains("volumeIsReadOnlyKey"),
                "the bulk volume fetch asks nothing that only a writable volume can answer")
-        suite.expect(samplerCode.contains("guard !isReadOnly,"),
+        suite.expect(samplerCode.contains("guard !isReadOnly"),
                "purgeable space is read only where there is something to purge")
 
         // Only localized fields that reach String(format:) need matching
