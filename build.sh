@@ -425,7 +425,6 @@ if (( TEST )); then
         Sources/AlloyBar/Services/Notch/NotchKeepAwakeSupport.swift
         Sources/AlloyBar/Services/Notch/NotchSupport.swift
         Sources/AlloyBar/Services/Notch/NotchMenuBarSpace.swift
-        Sources/AlloyBar/Services/Notch/NotchMenuBarOverflowSupport.swift
         Sources/AlloyBar/Services/Notch/NotchAudioLevelSupport.swift
         Sources/AlloyBar/Services/Notch/NotchVolumeKeyGate.swift
         Sources/AlloyBar/Services/Notch/NotchMusicSupport.swift
