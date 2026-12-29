@@ -403,62 +403,27 @@ struct NotchWatchStrip: View {
     private var textInset: CGFloat { geometry.compactActivityEdgeInset(boxHeight: textSize * 0.72, radius: 0) }
 
     var body: some View {
-        let packsLeading = geometry.compactActivityPacksLeading
         Button { service.openActivity(.watch) } label: {
-            if packsLeading {
-                HStack(spacing: 0) {
-                    HStack(spacing: NotchLayout.compactPackedSpacing) {
-                        NotchWatchEye(size: iconSize, hidden: watch.state == .hidden)
-                        packedReading
-                    }
+            HStack(spacing: 0) {
+                NotchWatchEye(size: iconSize, hidden: watch.state == .hidden)
                     .padding(.leading, iconInset)
-                    .padding(.trailing, NotchTimerSupport.stripCameraGap)
-                    .frame(width: geometry.compactActivityLeadingWingWidth,
-                           height: geometry.compactActivityContentHeight,
-                           alignment: .leading)
+                    .frame(width: geometry.compactActivityWingWidth, alignment: .leading)
+                    .opacity(geometry.compactActivityWingWidth >= 28 ? 1 : 0)
+                Color.clear.frame(width: geometry.compactActivityCameraGap)
+                reading
+                    .padding(.trailing, textInset)
+                    .frame(width: geometry.compactActivityWingWidth, alignment: .trailing)
                     .clipped()
-                    Color.clear.frame(width: geometry.compactActivityCameraGap)
-                }
-                .frame(width: geometry.compactActivitySize.width,
-                       height: geometry.compactActivityContentHeight,
-                       alignment: .leading)
-                .offset(x: geometry.compactActivitySurfaceShift)
-                .contentShape(Rectangle())
-            } else {
-                HStack(spacing: 0) {
-                    NotchWatchEye(size: iconSize, hidden: watch.state == .hidden)
-                        .padding(.leading, iconInset)
-                        .frame(width: geometry.compactActivityWingWidth, alignment: .leading)
-                        .opacity(geometry.compactActivityWingWidth >= 28 ? 1 : 0)
-                    Color.clear.frame(width: geometry.compactActivityCameraGap)
-                    reading
-                        .padding(.trailing, textInset)
-                        .frame(width: geometry.compactActivityWingWidth, alignment: .trailing)
-                        .clipped()
-                }
-                .frame(height: geometry.compactActivityContentHeight)
-                .padding(.horizontal, geometry.compactActivityHorizontalPadding)
-                .padding(.top, geometry.compactActivityTopPadding)
-                .contentShape(Rectangle())
             }
+            .frame(height: geometry.compactActivityContentHeight)
+            .padding(.horizontal, geometry.compactActivityHorizontalPadding)
+            .padding(.top, geometry.compactActivityTopPadding)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(FeatureStrings.notchWatch(l10n.language).title)
         .accessibilityValue(watch.headline)
         .accessibilityHint(FeatureStrings.notch(l10n.language).open)
-    }
-
-    @ViewBuilder private var packedReading: some View {
-        if watch.showsThumbnail, let preview = watch.preview {
-            NotchWatchThumbnail(image: preview, height: max(8, geometry.compactActivityContentHeight - 6))
-        } else if watch.headline.isEmpty {
-            if watch.state != .hidden { ProgressView().controlSize(.mini) }
-        } else {
-            Text(watch.headline)
-                .font(.system(size: textSize, weight: .medium)).monospacedDigit()
-                .foregroundStyle(Self.tint)
-                .lineLimit(1).minimumScaleFactor(0.7).truncationMode(.tail)
-        }
     }
 
     @ViewBuilder private var reading: some View {

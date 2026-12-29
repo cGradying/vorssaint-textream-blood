@@ -31,34 +31,18 @@ struct NotchNoticeView: View {
     }
 
     var body: some View {
-        Group {
-            if wings.trailing == 0 && wings.leading > 0 {
-                HStack(spacing: 0) {
-                    HStack(spacing: 8) {
-                        leading
-                        trailing
-                    }
-                    .padding(.leading, notice.inset(wing: wings.leading))
-                    .padding(.trailing, max(6, notice.cameraGap))
-                    .frame(width: wings.leading, height: geometry.stripHeight, alignment: .leading)
-                    .clipped()
-                    Color.clear.frame(width: geometry.noticeCameraGap)
-                }
-            } else {
-                HStack(spacing: 0) {
-                    leading
-                        .padding(.leading, notice.inset(wing: wings.leading))
-                        .padding(.trailing, notice.cameraGap)
-                        .frame(width: wings.leading, height: geometry.stripHeight)
-                        .clipped()
-                    Color.clear.frame(width: geometry.noticeCameraGap)
-                    trailing
-                        .padding(.trailing, notice.inset(wing: wings.trailing))
-                        .padding(.leading, notice.cameraGap)
-                        .frame(width: wings.trailing, height: geometry.stripHeight)
-                        .clipped()
-                }
-            }
+        HStack(spacing: 0) {
+            leading
+                .padding(.leading, notice.inset(wing: wings.leading))
+                .padding(.trailing, notice.cameraGap)
+                .frame(width: wings.leading, height: geometry.stripHeight)
+                .clipped()
+            Color.clear.frame(width: geometry.noticeCameraGap)
+            trailing
+                .padding(.trailing, notice.inset(wing: wings.trailing))
+                .padding(.leading, notice.cameraGap)
+                .frame(width: wings.trailing, height: geometry.stripHeight)
+                .clipped()
         }
         .foregroundStyle(.white)
         .frame(height: geometry.stripHeight)

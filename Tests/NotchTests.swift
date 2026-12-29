@@ -1323,139 +1323,84 @@ enum NotchTests {
         }
     }
 
-    private static func leftPackedMenuSpaceContracts(_ suite: TestSuite) {
+    private static func overflowTrayContracts(_ suite: TestSuite) {
         let screen = CGRect(x: 0, y: 0, width: 1920, height: 1243)
         let barHeight: CGFloat = 38
-        let cameraWidth: CGFloat = 208
-        let camera = CGRect(x: screen.midX - cameraWidth / 2, y: screen.maxY - barHeight,
-                            width: cameraWidth, height: barHeight)
-        let menuLeft = CGRect(x: screen.minX + 10, y: camera.minY, width: 320, height: barHeight)
-        let crowdedRight = CGRect(x: camera.maxX + 6, y: camera.minY, width: 28, height: barHeight)
-        let straddlingRight = CGRect(x: camera.maxX - 4, y: camera.minY, width: 28, height: barHeight)
+        let barY = screen.maxY - barHeight
+        let camera = CGRect(x: 856, y: screen.maxY - 37.5, width: 208, height: 37.5)
+        let island = CGRect(x: 802, y: barY, width: 316, height: barHeight)
+        let ownPID: pid_t = 100
+        let menuOwnerPID: pid_t = 200
+        let fineTunePID: pid_t = 300
+        let antigravityPID: pid_t = 400
+        let wifiPID: pid_t = 500
 
-        // Independent rooms preserve leading space when right is crowded or straddling on a physical notch.
-        let rooms = NotchMenuBarLayout.sideRooms(screen: screen, cameraWidth: cameraWidth, barHeight: barHeight,
-                                                 occupied: [menuLeft, crowdedRight], physicalCamera: camera)
-        suite.expect(rooms == NotchMenuBarSideRooms(leading: camera.minX - (menuLeft.maxX + 8), trailing: 0),
-                     "independent side rooms preserve leading clearance when the right side is crowded")
-        let straddled = NotchMenuBarLayout.sideRooms(screen: screen, cameraWidth: cameraWidth, barHeight: barHeight,
-                                                     occupied: [menuLeft, straddlingRight], physicalCamera: camera)
-        suite.expect(straddled?.trailing == 0 && (straddled?.leading ?? 0) > 400,
-                     "a status item straddling the physical camera's right edge zeros only trailing room")
-        let simulatedStraddled = NotchMenuBarLayout.sideRooms(screen: screen, cameraWidth: cameraWidth, barHeight: barHeight,
-                                                              occupied: [menuLeft, straddlingRight], physicalCamera: nil)
-        suite.expect(simulatedStraddled == nil,
-                     "a status item intersecting a simulated cutout still fails closed")
-
-        // Partial no-AX fallback finds visible status items and returns nil when none exist.
-        let partial = NotchMenuBarLayout.measuredSideRooms(screen: screen, cameraWidth: cameraWidth, barHeight: barHeight,
-                                                           menuItems: [], statusItems: [crowdedRight],
-                                                           physicalCamera: camera, requireMenuItems: false)
-        suite.expect(partial?.trailing == 0 && (partial?.leading ?? 0) > 500,
-                     "no-AX partial measurement detects right-side status items")
-        let emptyPartial = NotchMenuBarLayout.measuredSideRooms(screen: screen, cameraWidth: cameraWidth, barHeight: barHeight,
-                                                                menuItems: [], statusItems: [],
-                                                                physicalCamera: camera, requireMenuItems: false)
-        suite.expect(emptyPartial == nil,
-                     "no-AX partial measurement stays nil when no status items are visible")
-
-        func base(rooms: NotchMenuBarSideRooms?, sideRoom: CGFloat = 100, preferPacked: Bool = false) -> NotchGeometry {
-            var g = NotchGeometry(screen: screen, safeAreaTop: 37.5, cameraWidth: cameraWidth,
-                                  physicalCameraX: camera.minX, menuBarHeight: barHeight, compactSideRoom: sideRoom)
-            g.measuredSideRooms = rooms
-            g.preferPackedLeading = preferPacked
-            return g
-        }
-        let openRooms = NotchMenuBarSideRooms(leading: 500, trailing: 500)
-        let rightCrowded = NotchMenuBarSideRooms(leading: 500, trailing: 0)
-        let bothCrowded = NotchMenuBarSideRooms(leading: 30, trailing: 20)
-
-        let builders: [(String, (NotchGeometry) -> NotchGeometry)] = [
-            ("agents", { $0.compactAgentGeometry(wing: 58) }),
-            ("timer", { $0.compactTimerGeometry(showsDownloads: false, wing: 64) }),
-            ("music", { $0.compactMusicGeometry }),
-            ("downloads", { $0.compactDownloadGeometry(wing: 56) }),
-            ("watch", { $0.compactWatchGeometry(wing: 60) }),
-            ("calendar", { $0.compactCalendarGeometry(wing: 96, paired: false, showsJoin: false) }),
-            ("keepAwake", { $0.compactTimerGeometry(showsDownloads: false, wing: 56) })
+        let items = [
+            NotchOverflowStatusItem(id: "own:0", pid: ownPID, bundleIdentifier: "com.cgradying.alloybar",
+                                    appName: "AlloyBar", label: "CPU",
+                                    frame: CGRect(x: 1090, y: barY, width: 48, height: barHeight),
+                                    isFromExtrasBar: true),
+            NotchOverflowStatusItem(id: "hidden:0", pid: 600, bundleIdentifier: "com.example.ice",
+                                    appName: "Ice", label: "Hidden",
+                                    frame: CGRect(x: 0, y: barY, width: screen.width, height: barHeight),
+                                    isFromExtrasBar: true),
+            NotchOverflowStatusItem(id: "leftMenu:0", pid: menuOwnerPID, bundleIdentifier: "com.example.editor",
+                                    appName: "Editor", label: "File",
+                                    frame: CGRect(x: 80, y: barY, width: 36, height: barHeight),
+                                    isFromExtrasBar: false),
+            NotchOverflowStatusItem(id: "cam:0", pid: antigravityPID, bundleIdentifier: "com.google.antigravity",
+                                    appName: "Antigravity", label: "Antigravity",
+                                    frame: CGRect(x: 900, y: barY, width: 26, height: barHeight),
+                                    isFromExtrasBar: true),
+            NotchOverflowStatusItem(id: "host:dup", pid: fineTunePID, bundleIdentifier: nil,
+                                    appName: "Menu Bar Item", label: "Item",
+                                    frame: CGRect(x: 1098, y: barY, width: 24, height: barHeight),
+                                    isFromExtrasBar: false),
+            NotchOverflowStatusItem(id: "ext:ft", pid: fineTunePID, bundleIdentifier: "com.finetuneapp.FineTune",
+                                    appName: "FineTune", label: "FineTune",
+                                    frame: CGRect(x: 1099, y: barY, width: 24, height: barHeight),
+                                    isFromExtrasBar: true),
+            NotchOverflowStatusItem(id: "clear:0", pid: wifiPID, bundleIdentifier: "com.apple.controlcenter",
+                                    appName: "Control Center", label: "Wi-Fi",
+                                    frame: CGRect(x: 1150, y: barY, width: 26, height: barHeight),
+                                    isFromExtrasBar: true)
         ]
-        for (name, build) in builders {
-            let sym = build(base(rooms: openRooms))
-            suite.expect(!sym.compactActivityPacksLeading && sym.compactActivitySurfaceShift == 0
-                         && sym.compactActivityLeadingWingWidth == sym.compactActivityTrailingWingWidth,
-                         "\(name) stays symmetric when both sides have room")
 
-            let packed = build(base(rooms: rightCrowded))
-            var shifted = packed
-            shifted.surfaceShift = packed.compactActivitySurfaceShift
-            let frame = shifted.frame(for: packed.compactActivitySize)
-            suite.expect(packed.compactActivityPacksLeading && packed.compactActivityTrailingWingWidth == 0
-                         && packed.compactActivityLeadingWingWidth > 0
-                         && packed.compactActivitySurfaceShift == -packed.compactActivityLeadingWingWidth / 2
-                         && abs(frame.maxX - camera.maxX) <= 0.5
-                         && frame.minX >= camera.minX - rightCrowded.leading - 0.5,
-                         "\(name) packs cleanly into the left wing without crossing the camera's right edge")
+        let covered = NotchMenuBarOverflowLayout.coveredItems(
+            items, islandFrame: island, physicalCamera: camera,
+            screen: screen, barHeight: barHeight, ownPID: ownPID, menuBarOwnerPID: menuOwnerPID)
+        suite.expect(covered.map(\.id) == ["cam:0", "ext:ft"],
+                     "overflow tray keeps only covered/notch-hidden third-party items, deduped and sorted left-to-right")
 
-            let tight = build(base(rooms: bothCrowded, sideRoom: 20))
-            suite.expect(!tight.compactActivityPacksLeading,
-                         "\(name) does not pack left when neither side has enough room")
-        }
+        // Tray frame sits cleanly right-aligned left of the island and respects active app menus.
+        let leftMenus = [CGRect(x: 0, y: barY, width: 420, height: barHeight)]
+        let placed = NotchMenuBarOverflowLayout.trayFrame(
+            itemCount: 3, screen: screen, barHeight: barHeight, islandFrame: island, menuItems: leftMenus)
+        suite.expect(placed != nil && placed?.visibleCount == 3
+                     && placed!.frame.maxX == island.minX - NotchMenuBarOverflowLayout.islandGap
+                     && placed!.frame.minX >= 420 + NotchMenuBarOverflowLayout.menuGap,
+                     "overflow tray positions cleanly left of the Dynamic Island without touching app menus")
 
-        // Hysteresis keeps a packed strip stable across a narrow boundary band.
-        let stayPacked = base(rooms: NotchMenuBarSideRooms(leading: 500, trailing: 62), preferPacked: true)
-            .compactAgentGeometry(wing: 58)
-        let unpack = base(rooms: NotchMenuBarSideRooms(leading: 500, trailing: 70), preferPacked: true)
-            .compactAgentGeometry(wing: 58)
-        suite.expect(stayPacked.compactActivityPacksLeading && !unpack.compactActivityPacksLeading,
-                     "left-packing hysteresis prevents jitter near the right-wing threshold")
+        // Tight gap truncates visible count rather than overlapping menus.
+        let tightMenus = [CGRect(x: 0, y: barY, width: island.minX - NotchMenuBarOverflowLayout.islandGap - 45, height: barHeight)]
+        let truncated = NotchMenuBarOverflowLayout.trayFrame(
+            itemCount: 5, screen: screen, barHeight: barHeight, islandFrame: island, menuItems: tightMenus)
+        suite.expect(truncated?.visibleCount == 1,
+                     "overflow tray truncates icon count when left menu-bar space is tight")
 
-        // Resting strip and notices also pack into the left wing when the right is crowded.
-        let packedRest = base(rooms: rightCrowded).restingWings
-        let openRest = base(rooms: openRooms).restingWings
-        suite.expect(packedRest.packsLeading && packedRest.trailing == 0 && !openRest.packsLeading,
-                     "resting wings shift left when the right side is crowded")
+        // Zero space returns nil so no icon ever overlaps app menus.
+        let blockedMenus = [CGRect(x: 0, y: barY, width: island.minX - 10, height: barHeight)]
+        suite.expect(NotchMenuBarOverflowLayout.trayFrame(
+            itemCount: 2, screen: screen, barHeight: barHeight, islandFrame: island, menuItems: blockedMenus) == nil,
+                     "overflow tray hides instead of overlapping left-side app menus")
 
-        let preferredNotice = NotchNoticeWings(leading: 80, trailing: 100)
-        let packedNotice = base(rooms: rightCrowded).noticeWings(preferredNotice)
-        let openNotice = base(rooms: openRooms).noticeWings(preferredNotice)
-        suite.expect(packedNotice.trailing == 0 && packedNotice.leading > preferredNotice.leading
-                     && openNotice == preferredNotice,
-                     "notices pack into the left wing when the right side lacks room")
-
-        // Hover emphasis must never grow rightward over a status item.
-        let packedAgent = base(rooms: rightCrowded).compactAgentGeometry(wing: 58)
-        var hoverGeo = packedAgent
-        hoverGeo.surfaceShift = packedAgent.compactActivitySurfaceShift
-        let emphasized = NotchHoverEmphasis.size(from: packedAgent.compactActivitySize, geometry: hoverGeo)
-        suite.expect(emphasized.width == packedAgent.compactActivitySize.width,
-                     "hover emphasis does not expand a left-packed strip into crowded right-side items")
-
-        // On macOS 27 without Accessibility, third-party items are unreadable via CG,
-        // so fail safe with trailing == 0 even when our own items sit far to the right.
-        let farRightOwn = [CGRect(x: 1500, y: camera.minY, width: 120, height: barHeight)]
-        let noAXGeo = base(rooms: nil)
-        let modernNoAX = NotchMenuBarSpace.measureSideRooms(
-            pid: nil, geometry: noAXGeo, primaryTop: screen.maxY, ownWindow: -1,
-            ownStatusItems: farRightOwn, allowPartialWithoutAccessibility: true,
-            unreadableModernStatusItems: true, hasAccessibility: { false })
-        suite.expect(modernNoAX != nil && modernNoAX?.rooms.trailing == 0
-                     && (modernNoAX?.rooms.leading ?? 0) > 200,
-                     "macOS 27 without Accessibility fails safe to trailing == 0 so strips pack left")
-        if let modernNoAX {
-            let modernPacked = base(rooms: modernNoAX.rooms).compactAgentGeometry(wing: 58)
-            var modernShifted = modernPacked
-            modernShifted.surfaceShift = modernPacked.compactActivitySurfaceShift
-            let modernFrame = modernShifted.frame(for: modernPacked.compactActivitySize)
-            suite.expect(modernPacked.compactActivityPacksLeading
-                         && abs(modernFrame.maxX - camera.maxX) <= 0.5,
-                         "macOS 27 no-AX agent strip packs cleanly inside the left wing")
-        }
-        let legacyNoAX = NotchMenuBarSpace.measureSideRooms(
-            pid: nil, geometry: noAXGeo, primaryTop: screen.maxY, ownWindow: -1,
-            ownStatusItems: farRightOwn, allowPartialWithoutAccessibility: true,
-            unreadableModernStatusItems: false, hasAccessibility: { false })
-        suite.expect((legacyNoAX?.rooms.trailing ?? 0) > 400,
-                     "pre-macOS 27 no-AX partial measurement preserves measured right room")
+        // Symbol mapping covers system owners and returns nil for third-party apps.
+        suite.expect(NotchMenuBarOverflowLayout.systemSymbol(bundleID: "com.apple.controlcenter", label: "Wi-Fi") == "wifi"
+                     && NotchMenuBarOverflowLayout.systemSymbol(bundleID: "com.apple.controlcenter", label: "Sound") == "speaker.wave.2.fill"
+                     && NotchMenuBarOverflowLayout.systemSymbol(bundleID: "com.apple.controlcenter", label: "Bluetooth") == "bluetooth"
+                     && NotchMenuBarOverflowLayout.systemSymbol(bundleID: "com.apple.controlcenter", label: "Control Center") == "switch.2"
+                     && NotchMenuBarOverflowLayout.systemSymbol(bundleID: "com.finetuneapp.FineTune", label: "Sound") == nil,
+                     "overflow tray maps system items to SF Symbols and keeps third-party app icons")
     }
 
     private static func menuSpaceReuseContracts(_ suite: TestSuite) {
@@ -2307,7 +2252,7 @@ enum NotchTests {
         menuSpaceReuseContracts(suite)
         statusItemDiscoveryContracts(suite)
         menuSpaceOverlapContracts(suite)
-        leftPackedMenuSpaceContracts(suite)
+        overflowTrayContracts(suite)
         menuBarHeightContracts(suite)
         physicalStripContracts(suite)
         cameraFitContracts(suite)

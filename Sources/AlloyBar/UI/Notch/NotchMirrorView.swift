@@ -17,7 +17,6 @@ struct NotchMirrorView: View {
             // A fully clear copy still needs a window-server hit surface for
             // its native tracking area and activation button, like the live island.
             .background(NotchShape.island(height: mirror.size.height, geometry: mirror.geometry)
-                .offset(x: mirror.geometry.surfaceShift)
                 .fill(Color.black.opacity(0.01)))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .environment(\.colorScheme, .dark)

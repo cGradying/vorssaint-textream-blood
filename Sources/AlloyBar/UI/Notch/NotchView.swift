@@ -673,44 +673,9 @@ struct NotchRestingStrip: View {
     }
 
     var body: some View {
-        let resting = geometry.restingWings
         ZStack {
             HStack(spacing: 0) {
-                if service.idleContent != .none, resting.packsLeading {
-                    HStack(spacing: NotchLayout.compactPackedSpacing) {
-                        switch service.idleContent {
-                        case .music:
-                            if let artwork = music.artwork {
-                                Image(nsImage: artwork).resizable().scaledToFill()
-                                    .frame(width: min(22, geometry.stripHeight - 6), height: min(22, geometry.stripHeight - 6))
-                                    .clipShape(RoundedRectangle(cornerRadius: 5))
-                            }
-                            if music.playback?.isPlaying == true {
-                                NotchLiveEqualizerBars(bars: 3, barWidth: 2, height: 11,
-                                                       tint: music.artworkTint?.color ?? .white)
-                            }
-                        case .battery:
-                            Image(systemName: batterySymbol).font(.system(size: 12))
-                                .foregroundStyle(batteryTint)
-                            if let percent = service.power.chargePercent {
-                                Text("\(percent)%").font(.system(size: 9, weight: .medium)).monospacedDigit()
-                                    .foregroundStyle(batteryTint)
-                                    .lineLimit(1)
-                            }
-                        case .agents:
-                            NotchAgentRestingWing(leading: true)
-                            NotchAgentRestingWing(leading: false)
-                        case .none: EmptyView()
-                        }
-                    }
-                    .padding(.leading, restingBatteryInset)
-                    .padding(.trailing, NotchTimerSupport.stripCameraGap)
-                    .frame(width: resting.leading, height: geometry.stripHeight, alignment: .leading)
-                    .clipped()
-                    .opacity(wingStepsAside(.left) ? 0 : 1)
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: wingStepsAside(.left))
-                    Color.clear.frame(width: geometry.cameraWidth)
-                } else if service.idleContent != .none, geometry.restingWingWidth > 0 {
+                if service.idleContent != .none, geometry.restingWingWidth > 0 {
                     // Each wing keeps its width even when it has nothing to
                     // show, or the other one slides toward the camera.
                     ZStack(alignment: .trailing) {
@@ -762,7 +727,6 @@ struct NotchRestingStrip: View {
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: wingStepsAside(.right))
                 } else { Color.clear }
             }
-            .offset(x: service.idleContent != .none && resting.packsLeading ? geometry.restingSurfaceShift : 0)
             if service.mascotShows(on: geometry) {
                 NotchMascotTrackView(look: NotchMascotSupport.look(),
                                      track: NotchMascotSupport.track(stripWidth: geometry.collapsed.width,

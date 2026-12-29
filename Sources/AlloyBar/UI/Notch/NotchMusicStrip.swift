@@ -72,93 +72,55 @@ struct NotchMusicStrip: View {
     private var playing: Bool { (live ? service.musicStripRequest : nil) ?? playback?.isPlaying == true }
 
     var body: some View {
-        let packsLeading = geometry.compactActivityPacksLeading
-        let wing = packsLeading ? geometry.compactActivityLeadingWingWidth : geometry.compactActivityWingWidth
+        let wing = geometry.compactActivityWingWidth
         let named = namedWing
-        if packsLeading {
-            let left = named ?? wing
-            Button { live ? service.activateMusicStrip() : service.openActivity(.music) } label: {
-                HStack(spacing: 0) {
-                    HStack(spacing: Layout.spacing) {
-                        if named != nil { namedLabel }
+        Button { live ? service.activateMusicStrip() : service.openActivity(.music) } label: {
+            HStack(spacing: 0) {
+                HStack(spacing: Layout.spacing) {
+                    // The words grow out from behind the cover, which keeps its place.
+                    if named != nil { namedLabel }
+                    if wing > 0 {
+                        // Circular corners, like the strip's, so the two stay parallel.
                         NotchMusicCover(artwork: artwork, side: artworkSide, radius: artworkRadius,
                                         source: playback?.track)
-                            .contentShape(Rectangle())
-                            .onHover { if live { service.hoverMusicStrip(.cover, entered: $0) } }
-                        bars
-                            .contentShape(Rectangle())
-                            .onHover { if live { service.hoverMusicStrip(.bars, entered: $0) } }
                     }
-                    .padding(.leading, named == nil ? artworkInset : Layout.endInset)
-                    .padding(.trailing, NotchTimerSupport.stripCameraGap)
-                    .frame(width: left, height: geometry.compactActivityContentHeight,
-                           alignment: named == nil ? .leading : .trailing)
-                    .clipped()
-                    Color.clear.frame(width: geometry.compactActivityCameraGap,
-                                      height: geometry.compactActivityContentHeight)
                 }
-                .frame(height: geometry.compactActivityContentHeight)
-                .modifier(NotchMusicSwipeFeedback(enabled: snapshot == nil))
+                .padding(.leading, named == nil ? artworkInset : Layout.endInset)
+                .padding(.trailing, named == nil ? innerInset : wing - artworkInset - artworkSide)
+                .frame(width: named ?? wing, height: geometry.compactActivityContentHeight,
+                       alignment: named == nil ? .leading : .trailing)
+                .clipped()
                 .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel([title, playback?.track.artist].compactMap { $0 }.joined(separator: ", "))
-            .accessibilityHint(FeatureStrings.notch(l10n.language).open)
-            .accessibilityAction(named: Text(FeatureStrings.radialMenu(l10n.language).mediaPlayPause)) {
-                if !service.toggleMusicStripSong() { service.openActivity(.music) }
-            }
-            .help(title)
-            .frame(width: left + geometry.compactActivityCameraGap, alignment: .leading)
-            .offset(x: -left / 2)
-        } else {
-            Button { live ? service.activateMusicStrip() : service.openActivity(.music) } label: {
-                HStack(spacing: 0) {
-                    HStack(spacing: Layout.spacing) {
-                        // The words grow out from behind the cover, which keeps its place.
-                        if named != nil { namedLabel }
-                        if wing > 0 {
-                            // Circular corners, like the strip's, so the two stay parallel.
-                            NotchMusicCover(artwork: artwork, side: artworkSide, radius: artworkRadius,
-                                            source: playback?.track)
-                        }
-                    }
-                    .padding(.leading, named == nil ? artworkInset : Layout.endInset)
-                    .padding(.trailing, named == nil ? innerInset : wing - artworkInset - artworkSide)
-                    .frame(width: named ?? wing, height: geometry.compactActivityContentHeight,
-                           alignment: named == nil ? .leading : .trailing)
-                    .clipped()
-                    .contentShape(Rectangle())
-                    .onHover { if live { service.hoverMusicStrip(.cover, entered: $0) } }
-                    Group {
-                        if fillsCameraGap { trackLabel } else { Color.clear }
-                    }
-                    .frame(width: geometry.compactActivityCameraGap, height: geometry.compactActivityContentHeight)
-                    .clipped()
-                    HStack {
-                        if wing > 0 { bars }
-                    }
-                    .padding(.leading, innerInset)
-                    .padding(.trailing, barsInset)
-                    .frame(width: wing, height: geometry.compactActivityContentHeight, alignment: .trailing)
-                    .contentShape(Rectangle())
-                    .onHover { if live { service.hoverMusicStrip(.bars, entered: $0) } }
+                .onHover { if live { service.hoverMusicStrip(.cover, entered: $0) } }
+                Group {
+                    if fillsCameraGap { trackLabel } else { Color.clear }
                 }
-                .frame(height: geometry.compactActivityContentHeight)
-                .modifier(NotchMusicSwipeFeedback(enabled: snapshot == nil))
+                .frame(width: geometry.compactActivityCameraGap, height: geometry.compactActivityContentHeight)
+                .clipped()
+                HStack {
+                    if wing > 0 { bars }
+                }
+                .padding(.leading, innerInset)
+                .padding(.trailing, barsInset)
+                .frame(width: wing, height: geometry.compactActivityContentHeight, alignment: .trailing)
                 .contentShape(Rectangle())
+                .onHover { if live { service.hoverMusicStrip(.bars, entered: $0) } }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel([title, playback?.track.artist].compactMap { $0 }.joined(separator: ", "))
-            .accessibilityHint(FeatureStrings.notch(l10n.language).open)
-            .accessibilityAction(named: Text(FeatureStrings.radialMenu(l10n.language).mediaPlayPause)) {
-                if !service.toggleMusicStripSong() { service.openActivity(.music) }
-            }
-            .help(title)
-            // Named, the strip reaches further left. Laid out as wide on both
-            // sides, it keeps the camera's gap over the camera, while the button
-            // keeps to the strip, which takes clicks only in its own frame.
-            .frame(width: (named ?? wing) * 2 + geometry.compactActivityCameraGap, alignment: .leading)
+            .frame(height: geometry.compactActivityContentHeight)
+            .modifier(NotchMusicSwipeFeedback(enabled: snapshot == nil))
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel([title, playback?.track.artist].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityHint(FeatureStrings.notch(l10n.language).open)
+        .accessibilityAction(named: Text(FeatureStrings.radialMenu(l10n.language).mediaPlayPause)) {
+            if !service.toggleMusicStripSong() { service.openActivity(.music) }
+        }
+        .help(title)
+        // Named, the strip reaches further left. Laid out as wide on both
+        // sides, it keeps the camera's gap over the camera, while the button
+        // keeps to the strip, which takes clicks only in its own frame.
+        .frame(width: (named ?? wing) * 2 + geometry.compactActivityCameraGap, alignment: .leading)
     }
 
     /// The bars, or the button they become while the pointer rests on them.
