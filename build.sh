@@ -50,6 +50,7 @@ if (( DEV )); then
     APP_BUNDLE_ID="com.cgradying.alloybar.dev"
     BUILD_VARIANT_FLAGS=(-D VORSSAINT_DEVELOPMENT)
     APP_OPTIMIZATION_FLAGS=(-Onone)
+    APP_LINK_FLAGS=()
     BUILD_CONFIGURATION="debug"
 else
     APP_NAME="AlloyBar"
@@ -57,6 +58,7 @@ else
     APP_BUNDLE_ID="com.cgradying.alloybar"
     BUILD_VARIANT_FLAGS=()
     APP_OPTIMIZATION_FLAGS=(-O)
+    APP_LINK_FLAGS=(-Xlinker -dead_strip)
     BUILD_CONFIGURATION="release"
 fi
 FAN_HELPER_ID="$APP_BUNDLE_ID.fan-control"
@@ -754,9 +756,14 @@ swiftc "${APP_OPTIMIZATION_FLAGS[@]}" -incremental -enable-batch-mode -j "$(sysc
     -output-file-map "$APP_OUTPUT_FILE_MAP" \
     -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" "${VM_STATISTICS_COMPAT_FLAGS[@]}" "${HID_EVENT_SYSTEM_FLAGS[@]}" \
     "${CORE_AUDIO_TAP_FLAGS[@]}" "${GIF_CODEC_FLAGS[@]}" "${SPEECH_ALIGN_FLAGS[@]}" "${RUST_CORE_FLAGS[@]}" \
-    "${BUILD_VARIANT_FLAGS[@]}" \
+    "${BUILD_VARIANT_FLAGS[@]}" "${APP_LINK_FLAGS[@]}" \
     "${APP_SOURCES[@]}" "${GIF_CODEC_OBJECTS[@]}" "$SPEECH_ALIGN_LIB" "$RUST_CORE_LIB" -o "build/$EXECUTABLE"
 xcrun dyld_info -imports "build/$EXECUTABLE" | awk -f Tests/AudioTapImports.awk
+if (( ! DEV )); then
+    # Strip local non-global symbols only (preserves global _vcore_*/_vrs_* exports
+    # and dynamic symbols with zero runtime or visual quality change).
+    strip -x "build/$EXECUTABLE"
+fi
 
 echo "▸ Compiling Finder New File extension…"
 swiftc -O -parse-as-library -application-extension -emit-executable \

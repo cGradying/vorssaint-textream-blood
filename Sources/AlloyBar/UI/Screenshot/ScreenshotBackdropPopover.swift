@@ -68,6 +68,7 @@ enum BackdropPickerAssets {
     static let thumbnailCache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 24
+        cache.totalCostLimit = 12 * 1024 * 1024
         return cache
     }()
 }

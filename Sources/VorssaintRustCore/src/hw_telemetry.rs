@@ -262,6 +262,48 @@ unsafe fn cf_key_gpu_time() -> *const c_void {
 }
 
 #[inline]
+unsafe fn cf_key_gpu_core_count() -> *const c_void {
+    static K: OnceLock<StaticCFStr> = OnceLock::new();
+    K.get_or_init(|| make_static_cf_key(b"gpu-core-count")).0 as *const c_void
+}
+
+/// Reads the hardware GPU core count (`"gpu-core-count"`) directly from the
+/// cached `IOAccelerator` handle (returns `0` when unavailable).
+#[no_mangle]
+pub unsafe extern "C" fn vrs_hw_gpu_core_count() -> u32 {
+    let key = cf_key_gpu_core_count();
+    let num_tid = CFNumberGetTypeID();
+    let mut guard = match accel_cache().lock() {
+        Ok(g) => g,
+        Err(_) => return 0,
+    };
+    if guard.0.is_empty() {
+        guard.refresh();
+    }
+    for &svc in &guard.0 {
+        let prop = IORegistryEntryCreateCFProperty(svc, key, ptr::null(), 0);
+        if prop.is_null() {
+            continue;
+        }
+        let mut cores: u32 = 0;
+        if CFGetTypeID(prop) == num_tid {
+            let mut n: i64 = 0;
+            if CFNumberGetValue(prop, K_CF_NUMBER_SINT64_TYPE, &mut n as *mut i64 as *mut c_void) != 0
+                && n > 0
+                && n <= 256
+            {
+                cores = n as u32;
+            }
+        }
+        CFRelease(prop);
+        if cores > 0 {
+            return cores;
+        }
+    }
+    0
+}
+
+#[inline]
 fn parse_creator_pid(buf: &[u8]) -> Option<i32> {
     if !buf.starts_with(b"pid ") {
         return None;
@@ -1565,6 +1607,8 @@ mod tests {
                 &mut too_soon,
                 8,
             );
+
+            assert!(vrs_hw_gpu_core_count() > 0);
         }
     }
 }

@@ -213,9 +213,66 @@ struct MetricDetailView: View {
                 }
                 Spacer(minLength: 0)
             }
+            hardwareVisual
             graph
         }
         .panelCard()
+    }
+
+    @ViewBuilder
+    private var hardwareVisual: some View {
+        let snapshot = monitor.snapshot
+        switch kind {
+        case .gpu:
+            GPUCoreMatrixCard(
+                fraction: snapshot.gpuUsage,
+                history: snapshot.gpuHistory,
+                temperature: snapshot.gpuTemperature,
+                temperatureUnit: displayTemperatureUnit
+            )
+        case .memory:
+            if let total = snapshot.memoryTotal, total > 0 {
+                MemoryWaferCard(
+                    appBytes: snapshot.memoryAppUsed ?? 0,
+                    wiredBytes: snapshot.memoryWired ?? 0,
+                    compressedBytes: snapshot.memoryCompressed ?? 0,
+                    cachedBytes: snapshot.memoryCached ?? 0,
+                    totalBytes: total,
+                    swapBytes: snapshot.memorySwapUsed
+                )
+            }
+        case .disk:
+            if let disk = primaryDisk(from: snapshot.disk) {
+                let activity = diskActivity(from: snapshot.disk)
+                DiskSectorMapCard(
+                    usedBytes: disk.usedBytes,
+                    purgeableBytes: disk.purgeableBytes ?? 0,
+                    totalBytes: disk.totalBytes,
+                    readRate: activity?.read ?? 0,
+                    writeRate: activity?.write ?? 0,
+                    diskName: disk.name,
+                    fileSystem: disk.fileSystem,
+                    healthPercent: disk.smart?.healthPercent
+                )
+            }
+        case .battery:
+            if PowerSampler.hasInternalBattery, let charge = snapshot.power?.chargePercent {
+                let power = snapshot.power
+                let tint: Color = charge < 20
+                    ? PanelMetricColor.red(for: colorScheme)
+                    : (charge < 40 ? PanelMetricColor.yellow(for: colorScheme) : summaryColor)
+                ArchBatteryCellView(
+                    charge: charge,
+                    isCharging: power?.isCharging ?? false,
+                    externalConnected: power?.externalConnected ?? false,
+                    batteryWatts: power?.batteryWatts,
+                    healthPercent: power?.healthPercent,
+                    tint: tint
+                )
+            }
+        default:
+            EmptyView()
+        }
     }
 
     @ViewBuilder

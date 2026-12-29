@@ -75,6 +75,7 @@ struct SystemSnapshot {
     // History (oldest → newest) for the graphs
     var cpuHistory: [Double] = []          // 0...1
     var gpuHistory: [Double] = []          // 0...1
+    var gpuMenuBarHistory: [Double] = []   // last 8 GPU samples for Arch waterfall pill
     var memoryHistory: [Double] = []       // 0...1
     var memoryAppHistory: [Double] = []    // 0...1
     var netDownHistory: [Double] = []      // bytes/sec
@@ -970,6 +971,8 @@ final class SystemMonitor: ObservableObject {
                 ? self.cpuHistory.publishedValues(whileVisible: foregroundSampling) : []
             next.gpuHistory = plan.needGPUUsage
                 ? self.gpuHistory.publishedValues(whileVisible: foregroundSampling) : []
+            next.gpuMenuBarHistory = plan.needGPUUsage
+                ? self.gpuHistory.recent(8) : []
             next.memoryHistory = plan.needMemory
                 ? self.memoryHistory.publishedValues(whileVisible: foregroundSampling) : []
             next.memoryAppHistory = plan.needMemory

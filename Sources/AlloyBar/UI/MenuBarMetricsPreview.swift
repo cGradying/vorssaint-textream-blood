@@ -172,11 +172,17 @@ struct MenuBarMetricsPreview: View {
                           fraction: fraction,
                           style: style,
                           pressure: pressure)
-        case let .archBlock(label, fraction, coreUsage, superCount, _, pressure):
+        case let .archBlock(label, fraction, coreUsage, superCount, gpuHistory, memSegments, diskUsed, diskPurge, diskReading, diskWriting, _, pressure):
             archBlockPreview(label: label,
                              fraction: fraction,
                              coreUsage: coreUsage,
                              superCount: superCount,
+                             gpuHistory: gpuHistory,
+                             memSegments: memSegments,
+                             diskUsed: diskUsed,
+                             diskPurge: diskPurge,
+                             diskReading: diskReading,
+                             diskWriting: diskWriting,
                              pressure: pressure)
         case let .archBatteryBlock(percent, isCharging, externalConnected, warning, _):
             archBatteryPreview(percent: percent,
@@ -275,6 +281,12 @@ struct MenuBarMetricsPreview: View {
                                   fraction: Double?,
                                   coreUsage: [Double?],
                                   superCount: Int,
+                                  gpuHistory: [Double],
+                                  memSegments: [Int],
+                                  diskUsed: Int,
+                                  diskPurge: Int,
+                                  diskReading: Bool,
+                                  diskWriting: Bool,
                                   pressure: MemoryPressure?) -> some View {
         let clamped = fraction.map(MenuBarUsageBarSupport.clampedFraction)
         let pctText = clamped.map { "\(Int(($0 * 100).rounded()))%" } ?? "--"
@@ -307,44 +319,79 @@ struct MenuBarMetricsPreview: View {
                     }
                 }
             } else if label == "RAM" {
-                let lit = clamped.map { Int(($0 * 8.0).rounded()) } ?? 0
+                let fallbackLit = clamped.map { Int(($0 * 16.0).rounded()) } ?? 0
+                let seg = memSegments.count == 4 ? memSegments : [fallbackLit, 0, 0, 0]
+                let normalHex = MenuBarUsageBarSupport.currentColorHex(for: .normal)
+                let elevHex = MenuBarUsageBarSupport.currentColorHex(for: .elevated)
+                let critHex = MenuBarUsageBarSupport.currentColorHex(for: .critical)
+                let appRGB = MenuBarUsageBarSupport.rgb(for: normalHex, fallback: MenuBarUsageBarSupport.defaultNormalColor)
+                let elevRGB = MenuBarUsageBarSupport.rgb(for: elevHex, fallback: MenuBarUsageBarSupport.defaultElevatedColor)
+                let critRGB = MenuBarUsageBarSupport.rgb(for: critHex, fallback: MenuBarUsageBarSupport.defaultCriticalColor)
+                let appColor = Color(red: appRGB.red, green: appRGB.green, blue: appRGB.blue)
+                let wiredColor = Color(red: 0.22, green: 0.74, blue: 0.97)
+                let compColor = Color(red: elevRGB.red, green: elevRGB.green, blue: elevRGB.blue)
+                let cacheColor = Color(red: critRGB.red, green: critRGB.green, blue: critRGB.blue)
                 HStack(spacing: 1.0) {
-                    ForEach(0..<4, id: \.self) { c in
+                    ForEach(0..<8, id: \.self) { col in
                         VStack(spacing: 1.0) {
-                            ForEach((0..<2).reversed(), id: \.self) { r in
-                                let slot = c * 2 + r
-                                RoundedRectangle(cornerRadius: 0.55)
-                                    .fill(slot < lit ? tint.opacity(r == 1 ? 1.0 : 0.8) : Color.white.opacity(0.12))
-                                    .frame(width: 3.0, height: 4.0)
+                            ForEach((0..<2).reversed(), id: \.self) { row in
+                                let slot = col * 2 + row
+                                let colColor: Color = slot < seg[0] ? appColor
+                                    : (slot < seg[0] + seg[1] ? wiredColor
+                                       : (slot < seg[0] + seg[1] + seg[2] ? compColor
+                                          : (slot < seg[0] + seg[1] + seg[2] + seg[3] ? cacheColor : Color.white.opacity(0.11))))
+                                RoundedRectangle(cornerRadius: 0.45)
+                                    .fill(colColor)
+                                    .frame(width: 2.2, height: 2.2)
                             }
                         }
                     }
                 }
             } else if label == "DSK" {
-                let lit = clamped.map { Int(($0 * 6.0).rounded()) } ?? 0
-                VStack(spacing: 1.4) {
-                    HStack(spacing: 1.0) {
-                        ForEach(0..<6, id: \.self) { s in
-                            RoundedRectangle(cornerRadius: 0.4)
-                                .fill(s < lit ? tint : Color.white.opacity(0.12))
-                                .frame(width: 2.5, height: 6.2)
+                let usedSlots = (diskUsed > 0 || diskPurge > 0) ? diskUsed : (clamped.map { Int(($0 * 16.0).rounded()) } ?? 0)
+                let purgeSlots = (diskUsed > 0 || diskPurge > 0) ? diskPurge : 0
+                let purgeColor = Color(red: 1.0, green: 0.70, blue: 0.25)
+                let readColor = diskReading ? Color(red: 0.22, green: 0.74, blue: 0.97) : Color.white.opacity(0.14)
+                let writeColor = diskWriting ? Color(red: 0.957, green: 0.447, blue: 0.714) : Color.white.opacity(0.14)
+                HStack(spacing: 1.0) {
+                    ForEach(0..<8, id: \.self) { col in
+                        VStack(spacing: 1.0) {
+                            ForEach((0..<2).reversed(), id: \.self) { row in
+                                let slot = col * 2 + row
+                                let cellCol: Color = slot < usedSlots ? tint
+                                    : (slot < usedSlots + purgeSlots ? purgeColor : Color.white.opacity(0.11))
+                                RoundedRectangle(cornerRadius: 0.45)
+                                    .fill(cellCol)
+                                    .frame(width: 2.2, height: 2.2)
+                            }
                         }
                     }
-                    ZStack(alignment: .leading) {
-                        Rectangle().fill(Color.white.opacity(0.18)).frame(width: 20, height: 1.2)
-                        Rectangle().fill(tint.opacity(0.55)).frame(width: 20 * CGFloat(lit) / 6.0, height: 1.2)
+                    Rectangle()
+                        .fill(Color.white.opacity(0.24))
+                        .frame(width: 0.5, height: 5.0)
+                        .padding(.horizontal, 1.2)
+                    VStack(spacing: 1.0) {
+                        RoundedRectangle(cornerRadius: 0.45).fill(readColor).frame(width: 2.2, height: 2.2)
+                        RoundedRectangle(cornerRadius: 0.45).fill(writeColor).frame(width: 2.2, height: 2.2)
                     }
                 }
             } else {
-                let lit = clamped.map { Int(($0 * 8.0).rounded()) } ?? 0
-                VStack(spacing: 1.0) {
-                    ForEach((0..<2).reversed(), id: \.self) { r in
-                        HStack(spacing: 1.0) {
-                            ForEach(0..<4, id: \.self) { c in
-                                let slot = r * 4 + c
-                                RoundedRectangle(cornerRadius: 0.45)
-                                    .fill(slot < lit ? tint : Color.white.opacity(0.12))
-                                    .frame(width: 3.0, height: 3.0)
+                // GPU: 8x4 live rolling activity waterfall
+                let cols = 8
+                let samples = gpuHistory.isEmpty ? (clamped.map { [$0] } ?? []) : Array(gpuHistory.suffix(cols))
+                let pad = max(0, cols - samples.count)
+                HStack(spacing: 1.0) {
+                    ForEach(0..<cols, id: \.self) { col in
+                        let val: Double? = col >= pad ? MenuBarUsageBarSupport.clampedFraction(samples[col - pad]) : nil
+                        let lit = val.map { Int(($0 * 4.0).rounded()) } ?? 0
+                        let recency = 0.48 + 0.52 * Double(col) / Double(max(1, cols - 1))
+                        let colTint = val.map(usageBarColor(for:)) ?? .white.opacity(0.1)
+                        VStack(spacing: 1.0) {
+                            ForEach((0..<4).reversed(), id: \.self) { r in
+                                let rowBoost = 0.76 + 0.24 * Double(r + 1) / 4.0
+                                RoundedRectangle(cornerRadius: 0.4)
+                                    .fill(r < lit ? colTint.opacity(min(1.0, recency * rowBoost)) : Color.white.opacity(0.10))
+                                    .frame(width: 2.0, height: 2.0)
                             }
                         }
                     }

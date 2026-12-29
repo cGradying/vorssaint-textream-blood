@@ -202,6 +202,8 @@ enum MenuBarSegment {
                      pressure: MemoryPressure?, warning: BatteryWarning = .none)
     case usageBarBlock(label: String, fraction: Double?, style: MenuBarBlockStyle, pressure: MemoryPressure?)
     case archBlock(label: String, fraction: Double?, coreUsage: [Double?] = [], superCount: Int = 0,
+                   gpuHistory: [Double] = [], memSegments: [Int] = [],
+                   diskUsed: Int = 0, diskPurge: Int = 0, diskReading: Bool = false, diskWriting: Bool = false,
                    style: MenuBarBlockStyle, pressure: MemoryPressure?)
     case archBatteryBlock(percent: Int, isCharging: Bool, externalConnected: Bool,
                           warning: BatteryWarning = .none, style: MenuBarBlockStyle)
@@ -242,6 +244,11 @@ enum MenuBarRenderer {
         cache.totalCostLimit = 8 * 1024 * 1024
         return cache
     }()
+
+    /// Clears cached status-bar block bitmaps under system memory pressure.
+    static func clearBlockImageCache() {
+        blockImageCache.removeAllObjects()
+    }
 
     /// Estimated bitmap bytes of a rendered block at 2x backing scale.
     private static func blockImageCost(_ image: NSImage) -> Int {
@@ -457,8 +464,10 @@ enum MenuBarRenderer {
                 }
                 if let usage = snapshot.gpuUsage {
                     if usesArch {
+                        let history = snapshot.gpuMenuBarHistory.isEmpty ? [usage] : snapshot.gpuMenuBarHistory
                         groups.append([.archBlock(label: "GPU",
                                                   fraction: usage,
+                                                  gpuHistory: history,
                                                   style: style,
                                                   pressure: nil)])
                     } else if usesBars {
@@ -478,9 +487,27 @@ enum MenuBarRenderer {
                 let memoryStyle = MemoryMenuBarStyle.current
                 let memoryValue = MonitorMemoryMetric.current.value(in: snapshot)
                 if usesArch {
+                    var segs: [Int] = []
+                    if let total = snapshot.memoryTotal, total > 0 {
+                        var counts: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
+                        let ok = withUnsafeMutableBytes(of: &counts) { raw -> UInt8 in
+                            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt64.self) else { return 0 }
+                            return vcore_metric_memory_segments(
+                                snapshot.memoryAppUsed ?? 0,
+                                snapshot.memoryWired ?? 0,
+                                snapshot.memoryCompressed ?? 0,
+                                snapshot.memoryCached ?? 0,
+                                total, 16, ptr, 4
+                            )
+                        }
+                        if ok == 1 {
+                            segs = [Int(counts.0), Int(counts.1), Int(counts.2), Int(counts.3)]
+                        }
+                    }
                     groups.append([.archBlock(label: "RAM",
                                               fraction: MenuBarUsageBarSupport.memoryFraction(used: memoryValue,
                                                                                               total: snapshot.memoryTotal),
+                                              memSegments: segs,
                                               style: style,
                                               pressure: memoryStyle.showsDot ? snapshot.memoryPressure : nil)])
                 } else if usesBars {
@@ -509,8 +536,19 @@ enum MenuBarRenderer {
                 if let disk = primaryDisk(from: snapshot.disk) {
                     let diskStyle = DiskMenuBarStyle.current
                     if usesArch && diskStyle.showsPercentage {
+                        var pair: (UInt64, UInt64) = (0, 0)
+                        let ok = withUnsafeMutableBytes(of: &pair) { raw -> UInt8 in
+                            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt64.self) else { return 0 }
+                            return vcore_metric_disk_blocks(disk.usedBytes, disk.purgeableBytes ?? 0,
+                                                            disk.totalBytes, 16, ptr, 2)
+                        }
+                        let activity = diskActivity(from: snapshot.disk)
                         groups.append([.archBlock(label: "DSK",
                                                   fraction: disk.usedFraction,
+                                                  diskUsed: ok == 1 ? Int(pair.0) : 0,
+                                                  diskPurge: ok == 1 ? Int(pair.1) : 0,
+                                                  diskReading: (activity?.read ?? 0) > 4096,
+                                                  diskWriting: (activity?.write ?? 0) > 4096,
                                                   style: style,
                                                   pressure: nil)])
                     } else if usesBars && diskStyle.showsPercentage {
@@ -783,11 +821,17 @@ enum MenuBarRenderer {
                                                       fraction: fraction,
                                                       style: style,
                                                       pressure: pressure))
-            case let .archBlock(label, fraction, coreUsage, superCount, style, pressure):
+            case let .archBlock(label, fraction, coreUsage, superCount, gpuHistory, memSegments, diskUsed, diskPurge, diskReading, diskWriting, style, pressure):
                 result.append(archBlockAttachment(label: label,
                                                   fraction: fraction,
                                                   coreUsage: coreUsage,
                                                   superCount: superCount,
+                                                  gpuHistory: gpuHistory,
+                                                  memSegments: memSegments,
+                                                  diskUsed: diskUsed,
+                                                  diskPurge: diskPurge,
+                                                  diskReading: diskReading,
+                                                  diskWriting: diskWriting,
                                                   style: style,
                                                   pressure: pressure))
             case let .archBatteryBlock(percent, isCharging, externalConnected, warning, style):
@@ -1001,12 +1045,24 @@ enum MenuBarRenderer {
                                             fraction: Double?,
                                             coreUsage: [Double?],
                                             superCount: Int,
+                                            gpuHistory: [Double],
+                                            memSegments: [Int],
+                                            diskUsed: Int,
+                                            diskPurge: Int,
+                                            diskReading: Bool,
+                                            diskWriting: Bool,
                                             style: MenuBarBlockStyle,
                                             pressure: MemoryPressure?) -> NSAttributedString {
         let image = archBlockImage(label: label,
                                    fraction: fraction,
                                    coreUsage: coreUsage,
                                    superCount: superCount,
+                                   gpuHistory: gpuHistory,
+                                   memSegments: memSegments,
+                                   diskUsed: diskUsed,
+                                   diskPurge: diskPurge,
+                                   diskReading: diskReading,
+                                   diskWriting: diskWriting,
                                    style: style,
                                    pressure: pressure)
         let attachment = NSTextAttachment()
@@ -1036,16 +1092,22 @@ enum MenuBarRenderer {
         return NSAttributedString(attachment: attachment)
     }
 
-    /// Arch / Waybar / btop-inspired menu bar pill with exact cap-height text
-    /// centering and half-point snapped Retina geometry:
-    /// - `CPU`: 4-row stacked square pixel boxes per core (uniform baseline across Super + Efficiency clusters)
-    /// - `RAM`: 4×2 (8-cell) micro memory-wafer bank grid + optional pressure corner LED
-    /// - `DSK`: 6 sharp NVMe sector cells + thin activity rail underneath
-    /// - `GPU`: 4×2 shader-tile matrix
+    /// Arch / Waybar / btop-inspired menu bar pill where every pixel box
+    /// encodes live telemetry (exact cap-height text centering and 1.0pt grid):
+    /// - `CPU`: 4-row stacked square pixel boxes per core (`4S | 6E` cluster split)
+    /// - `GPU`: 8×4 rolling load waterfall (oldest left, newest right, recency-faded)
+    /// - `RAM`: 8×2 (16-cell) proportional App / Wired / Compressed / Cached matrix
+    /// - `DSK`: 8×2 (16-cell) Used / Purgeable matrix `|` stacked live R/W I/O LEDs
     private static func archBlockImage(label: String,
                                        fraction: Double?,
                                        coreUsage: [Double?],
                                        superCount: Int,
+                                       gpuHistory: [Double],
+                                       memSegments: [Int],
+                                       diskUsed: Int,
+                                       diskPurge: Int,
+                                       diskReading: Bool,
+                                       diskWriting: Bool,
                                        style: MenuBarBlockStyle,
                                        pressure: MemoryPressure?) -> NSImage {
         let clamped = fraction.map(MenuBarUsageBarSupport.clampedFraction)
@@ -1053,6 +1115,7 @@ enum MenuBarRenderer {
         let pctText = pctValue.map { "\($0)%" } ?? "--"
         let hasCores = label == "CPU" && coreUsage.count >= 2 && coreUsage.contains { $0 != nil }
         let pixelRows = 4
+        let gpuCols = 8
         let normalHex = MenuBarUsageBarSupport.currentColorHex(for: .normal)
         let elevatedHex = MenuBarUsageBarSupport.currentColorHex(for: .elevated)
         let criticalHex = MenuBarUsageBarSupport.currentColorHex(for: .critical)
@@ -1076,8 +1139,40 @@ enum MenuBarRenderer {
             quantizedCores = []
         }
 
+        let quantizedGPU: [Int]
+        if label == "GPU" {
+            let rawSamples = gpuHistory.isEmpty ? (clamped.map { [$0] } ?? []) : Array(gpuHistory.suffix(gpuCols))
+            let pad = max(0, gpuCols - rawSamples.count)
+            var padded = [Double](repeating: -1.0, count: gpuCols)
+            for (i, v) in rawSamples.enumerated() {
+                padded[pad + i] = MenuBarUsageBarSupport.clampedFraction(v)
+            }
+            var cells = [UInt8](repeating: 255, count: gpuCols)
+            _ = padded.withUnsafeBufferPointer { fb in
+                cells.withUnsafeMutableBufferPointer { cb in
+                    guard let fp = fb.baseAddress, let cp = cb.baseAddress else { return UInt64(0) }
+                    return vcore_metric_arch_cpu_cells(fp, fb.count, UInt64(pixelRows), cp, cb.count)
+                }
+            }
+            quantizedGPU = cells.map { $0 == 255 ? -1 : Int($0) }
+        } else {
+            quantizedGPU = []
+        }
+
         let pressureKey = pressure.map(String.init(describing:)) ?? "none"
-        let cacheKey = "arch2|\(label)|\(pctText)|\(levelHex)|\(normalHex)|\(elevatedHex)|\(criticalHex)|\(quantizedCores.map(String.init).joined(separator: ","))|\(superCount)|\(style)|\(pressureKey)" as NSString
+        let dataKey: String
+        if hasCores {
+            dataKey = quantizedCores.map(String.init).joined(separator: ",")
+        } else if label == "GPU" {
+            dataKey = quantizedGPU.map(String.init).joined(separator: ",")
+        } else if label == "RAM" {
+            dataKey = memSegments.map(String.init).joined(separator: ",")
+        } else if label == "DSK" {
+            dataKey = "\(diskUsed),\(diskPurge),\(diskReading ? 1 : 0),\(diskWriting ? 1 : 0)"
+        } else {
+            dataKey = ""
+        }
+        let cacheKey = "arch4|\(label)|\(pctText)|\(levelHex)|\(normalHex)|\(elevatedHex)|\(criticalHex)|\(dataKey)|\(superCount)|\(style)|\(pressureKey)" as NSString
         if let cached = blockImageCache.object(forKey: cacheKey) { return cached }
 
         let height: CGFloat = style == .readable ? 20.0 : 18.0
@@ -1097,19 +1192,22 @@ enum MenuBarRenderer {
         let px: CGFloat = style == .readable ? 2.5 : 2.0
         let pg: CGFloat = 1.0
         let clusterGap: CGFloat = (superCount > 0 && superCount < quantizedCores.count) ? 4.0 : 0
+        let cw: CGFloat = style == .readable ? 2.6 : 2.2
+        let cg: CGFloat = 1.0
+        let diskDividerGap: CGFloat = 4.0
 
         let meterW: CGFloat
         if hasCores {
             meterW = CGFloat(quantizedCores.count) * px + CGFloat(max(0, quantizedCores.count - 1)) * pg + clusterGap
         } else if label == "RAM" {
-            // 4x2 memory wafer bank (exact 1.0pt grid)
-            meterW = 4 * 3.0 + 3 * 1.0
+            // 8x2 = 16-cell proportional allocation matrix (1 box = 1 GB on 16 GB M5)
+            meterW = 8 * cw + 7 * cg
         } else if label == "DSK" {
-            // 6 NVMe sector blocks (exact 1.0pt gap)
-            meterW = 6 * 2.5 + 5 * 1.0
+            // 8x2 used/purgeable matrix | stacked 2-pixel R/W LEDs
+            meterW = (8 * cw + 7 * cg) + diskDividerGap + cw
         } else {
-            // GPU / fallback 4x2 shader tile grid (exact 1.0pt grid)
-            meterW = 4 * 3.0 + 3 * 1.0
+            // GPU 8x4 live rolling activity waterfall
+            meterW = CGFloat(gpuCols) * px + CGFloat(gpuCols - 1) * pg
         }
 
         let totalW = ceil(padX * 2 + labelSize.width + gap + dotDiameter + dotGap + meterW + gap + valueReserve)
@@ -1174,61 +1272,108 @@ enum MenuBarRenderer {
                 }
                 x = startX + meterW + gap
             } else if label == "RAM" {
-                let cw: CGFloat = 3.0, ch: CGFloat = 4.0, gx: CGFloat = 1.0, gy: CGFloat = 1.0
-                let gridH = 2 * ch + gy
-                let baseY = snapHalf((height - gridH) / 2.0)
+                // 8x2 (16-cell) proportional App / Wired / Compressed / Cached / Free matrix
+                let cols = 8
+                let rows = 2
+                let gridH = CGFloat(rows) * cw + CGFloat(rows - 1) * cg
                 let startX = snapHalf(x)
-                let lit = clamped.map { Int(($0 * 8.0).rounded()) } ?? 0
-                let activeColor = usageBarColor(hex: levelHex)
-                for slot in 0..<8 {
-                    let col = slot / 2
-                    let row = slot % 2
-                    let rect = NSRect(x: startX + CGFloat(col) * (cw + gx),
-                                      y: baseY + CGFloat(row) * (ch + gy),
-                                      width: cw, height: ch)
-                    (slot < lit ? activeColor.withAlphaComponent(row == 1 ? 1.0 : 0.80)
-                                : NSColor.white.withAlphaComponent(0.12)).setFill()
-                    NSBezierPath(roundedRect: rect, xRadius: 0.55, yRadius: 0.55).fill()
+                let baseY = snapHalf((height - gridH) / 2.0)
+
+                let fallbackLit = clamped.map { Int(($0 * 16.0).rounded()) } ?? 0
+                let seg = memSegments.count == 4 ? memSegments : [fallbackLit, 0, 0, 0]
+                let appColor = usageBarColor(hex: normalHex)
+                let wiredColor = NSColor(srgbRed: 0.22, green: 0.74, blue: 0.97, alpha: 0.95)
+                let compColor = usageBarColor(hex: elevatedHex)
+                let cacheColor = usageBarColor(hex: criticalHex)
+                let freeColor = NSColor.white.withAlphaComponent(0.11)
+
+                for col in 0..<cols {
+                    for row in 0..<rows {
+                        let slot = col * rows + row
+                        let color: NSColor
+                        if slot < seg[0] { color = appColor }
+                        else if slot < seg[0] + seg[1] { color = wiredColor }
+                        else if slot < seg[0] + seg[1] + seg[2] { color = compColor }
+                        else if slot < seg[0] + seg[1] + seg[2] + seg[3] { color = cacheColor }
+                        else { color = freeColor }
+                        color.setFill()
+                        let rect = NSRect(x: startX + CGFloat(col) * (cw + cg),
+                                          y: baseY + CGFloat(row) * (cw + cg),
+                                          width: cw, height: cw)
+                        NSBezierPath(roundedRect: rect, xRadius: 0.45, yRadius: 0.45).fill()
+                    }
                 }
                 x = startX + meterW + gap
             } else if label == "DSK" {
-                let sw: CGFloat = 2.5, sh: CGFloat = 6.2, sg: CGFloat = 1.0
-                let railH: CGFloat = 1.2, railGap: CGFloat = 1.4
-                let totalH = sh + railGap + railH
-                let baseY = snapHalf((height - totalH) / 2.0)
-                let lit = clamped.map { Int(($0 * 6.0).rounded()) } ?? 0
-                let activeColor = usageBarColor(hex: levelHex)
-                // Bottom track rail
-                NSColor.white.withAlphaComponent(0.18).setFill()
-                NSRect(x: snapHalf(x), y: baseY, width: meterW, height: railH).fill()
-                if lit > 0 {
-                    activeColor.withAlphaComponent(0.55).setFill()
-                    NSRect(x: snapHalf(x), y: baseY, width: meterW * CGFloat(lit) / 6.0, height: railH).fill()
-                }
-                let cellY = snapHalf(baseY + railH + railGap)
-                for s in 0..<6 {
-                    let rect = NSRect(x: snapHalf(x + CGFloat(s) * (sw + sg)), y: cellY, width: sw, height: sh)
-                    (s < lit ? activeColor : NSColor.white.withAlphaComponent(0.12)).setFill()
-                    NSBezierPath(roundedRect: rect, xRadius: 0.4, yRadius: 0.4).fill()
-                }
-                x += meterW + gap
-            } else {
-                // GPU: 4x2 shader tile matrix
-                let tw: CGFloat = 3.0, th: CGFloat = 3.0, tg: CGFloat = 1.0
-                let gridH = 2 * th + tg
+                // 8x2 (16-cell) Used / Purgeable matrix | stacked 2-pixel live R/W I/O LEDs
+                let cols = 8
+                let rows = 2
+                let gridH = CGFloat(rows) * cw + CGFloat(rows - 1) * cg
+                let startX = snapHalf(x)
                 let baseY = snapHalf((height - gridH) / 2.0)
-                let lit = clamped.map { Int(($0 * 8.0).rounded()) } ?? 0
                 let activeColor = usageBarColor(hex: levelHex)
-                for slot in 0..<8 {
-                    let col = slot % 4
-                    let row = slot / 4
-                    let rect = NSRect(x: snapHalf(x + CGFloat(col) * (tw + tg)),
-                                      y: snapHalf(baseY + CGFloat(row) * (th + tg)),
-                                      width: tw, height: th)
-                    (slot < lit ? activeColor : NSColor.white.withAlphaComponent(0.12)).setFill()
-                    NSBezierPath(roundedRect: rect, xRadius: 0.45, yRadius: 0.45).fill()
+                let purgeColor = NSColor(srgbRed: 1.0, green: 0.70, blue: 0.25, alpha: 0.92)
+                let freeColor = NSColor.white.withAlphaComponent(0.11)
+                let usedSlots = (diskUsed > 0 || diskPurge > 0) ? diskUsed : (clamped.map { Int(($0 * 16.0).rounded()) } ?? 0)
+                let purgeSlots = (diskUsed > 0 || diskPurge > 0) ? diskPurge : 0
+
+                for col in 0..<cols {
+                    for row in 0..<rows {
+                        let slot = col * rows + row
+                        let color: NSColor
+                        if slot < usedSlots { color = activeColor }
+                        else if slot < usedSlots + purgeSlots { color = purgeColor }
+                        else { color = freeColor }
+                        color.setFill()
+                        let rect = NSRect(x: startX + CGFloat(col) * (cw + cg),
+                                          y: baseY + CGFloat(row) * (cw + cg),
+                                          width: cw, height: cw)
+                        NSBezierPath(roundedRect: rect, xRadius: 0.45, yRadius: 0.45).fill()
+                    }
                 }
-                x += meterW + gap
+
+                // Symmetrical hairline divider matching CPU's 4 | 6 split
+                let matrixRight = startX + CGFloat(cols) * cw + CGFloat(cols - 1) * cg
+                let ledX = matrixRight + diskDividerGap
+                let sepCenter = (matrixRight + ledX) / 2.0
+                NSColor.white.withAlphaComponent(0.24).setFill()
+                NSRect(x: snapHalf(sepCenter - 0.25), y: baseY + 0.25, width: 0.5, height: gridH - 0.5).fill()
+
+                // Right column: top = Read LED (#38BDF8), bottom = Write LED (#F472B6)
+                let readColor = diskReading
+                    ? NSColor(srgbRed: 0.22, green: 0.74, blue: 0.97, alpha: 1.0)
+                    : NSColor.white.withAlphaComponent(0.14)
+                let writeColor = diskWriting
+                    ? NSColor(srgbRed: 0.957, green: 0.447, blue: 0.714, alpha: 1.0)
+                    : NSColor.white.withAlphaComponent(0.14)
+                writeColor.setFill()
+                NSBezierPath(roundedRect: NSRect(x: ledX, y: baseY, width: cw, height: cw), xRadius: 0.45, yRadius: 0.45).fill()
+                readColor.setFill()
+                NSBezierPath(roundedRect: NSRect(x: ledX, y: baseY + cw + cg, width: cw, height: cw), xRadius: 0.45, yRadius: 0.45).fill()
+                x = startX + meterW + gap
+            } else {
+                // GPU: 8x4 live rolling activity waterfall (oldest left -> newest right)
+                let matrixH = CGFloat(pixelRows) * px + CGFloat(pixelRows - 1) * pg
+                let startX = snapHalf(x)
+                let baseY = snapHalf((height - matrixH) / 2.0)
+                for col in 0..<gpuCols {
+                    let q = col < quantizedGPU.count ? quantizedGPU[col] : -1
+                    let recencyAlpha = CGFloat(0.48 + 0.52 * Double(col) / Double(max(1, gpuCols - 1)))
+                    let cx = startX + CGFloat(col) * (px + pg)
+                    for row in 0..<pixelRows {
+                        let rect = NSRect(x: cx, y: baseY + CGFloat(row) * (px + pg), width: px, height: px)
+                        if q > row {
+                            let colFrac = Double(q) / Double(pixelRows)
+                            let hex = MenuBarUsageBarSupport.currentColorHex(for: MenuBarUsageBarSupport.currentLevel(for: colFrac))
+                            let rowBoost = CGFloat(0.76 + 0.24 * Double(row + 1) / Double(pixelRows))
+                            usageBarColor(hex: hex).withAlphaComponent(min(1.0, recencyAlpha * rowBoost)).setFill()
+                        } else {
+                            NSColor.white.withAlphaComponent(0.10).setFill()
+                        }
+                        NSBezierPath(roundedRect: rect, xRadius: 0.4, yRadius: 0.4).fill()
+                    }
+                }
+                x = startX + meterW + gap
             }
 
             let valueX = snapHalf(x + max(0, valueReserve - valueSize.width))

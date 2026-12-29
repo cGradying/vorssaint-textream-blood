@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Vorssaint
 
+import Darwin
 import SwiftUI
 import VorssaintBloodCore
+import VorssaintRustCore
 
 /// Which per-app breakdown is expanded in the System section.
 enum BreakdownKind {
@@ -432,6 +434,13 @@ struct SystemSection: View {
             if sysGPU, gpuAvailable {
                 usageRow(label: l10n.s.gpuLabel, fraction: monitor.snapshot.gpuUsage,
                          kind: .gpu, editing: editing, visible: $sysGPU)
+                GPUCoreMatrixCard(
+                    fraction: monitor.snapshot.gpuUsage,
+                    history: monitor.snapshot.gpuHistory,
+                    temperature: monitor.snapshot.gpuTemperature,
+                    temperatureUnit: displayTemperatureUnit
+                )
+                .padding(.leading, 16)
                 if graphGPU, monitor.snapshot.gpuHistory.count >= 2 {
                     Sparkline(values: monitor.snapshot.gpuHistory,
                               color: PanelMetricColor.cyan(for: colorScheme),
@@ -562,7 +571,8 @@ struct SystemSection: View {
                         wiredBytes: monitor.snapshot.memoryWired ?? 0,
                         compressedBytes: monitor.snapshot.memoryCompressed ?? 0,
                         cachedBytes: monitor.snapshot.memoryCached ?? 0,
-                        totalBytes: total
+                        totalBytes: total,
+                        swapBytes: monitor.snapshot.memorySwapUsed
                     )
                     .padding(.leading, 16)
                 }
@@ -665,9 +675,172 @@ struct SystemSection: View {
     }
 }
 
-/// Unique 48-cell (`24×2`) RAM pixel-wafer allocation map computed in one
-/// Blood pass (`vcore_metric_memory_segments`). Animates cell changes with a
-/// restrained spring (zero idle CPU cost).
+/// Data-functional GPU oscilloscope card sharing `CPUCoreMatrix`'s obsidian
+/// pixel-box aesthetic. Displays dynamic chip/core badge (Rust `vrs_hw_gpu_core_count`),
+/// Blood `vcore_chart_stats` AVG/PK chips, and a 20×6 rolling pixel-box waterfall.
+struct GPUCoreMatrixCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    let fraction: Double?
+    var history: [Double] = []
+    var temperature: Double? = nil
+    var temperatureUnit: TemperatureUnit = .celsius
+
+    private let cols = 20
+    private let rows = 6
+
+    private static let hardwareCoreCount: Int = {
+        let detected = Int(vrs_hw_gpu_core_count())
+        return detected > 0 ? min(32, max(4, detected)) : 0
+    }()
+
+    private static let gpuBadge: String = {
+        var size = 0
+        var brand: String?
+        if sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0) == 0, size > 1 {
+            var buf = [CChar](repeating: 0, count: size)
+            if sysctlbyname("machdep.cpu.brand_string", &buf, &size, nil, 0) == 0 {
+                brand = String(cString: buf)
+                    .replacingOccurrences(of: "Apple ", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        let cores = hardwareCoreCount
+        if let brand, !brand.isEmpty, cores > 0 {
+            return "\(brand) · \(cores)-CORE GPU"
+        }
+        if cores > 0 { return "\(cores)-CORE GPU" }
+        return brand.map { "\($0) GPU" } ?? "GPU"
+    }()
+
+    private var samples: [Double] {
+        if !history.isEmpty {
+            return Array(history.suffix(cols))
+        }
+        if let fraction { return [fraction] }
+        return []
+    }
+
+    private var stats: (avg: Double, peak: Double)? {
+        let s = samples
+        guard !s.isEmpty else { return nil }
+        var out = [Double](repeating: 0, count: 4)
+        let ok = s.withUnsafeBufferPointer { sb in
+            out.withUnsafeMutableBufferPointer { ob in
+                guard let sp = sb.baseAddress, let op = ob.baseAddress else { return UInt8(0) }
+                return vcore_chart_stats(sp, sb.count, op, ob.count)
+            }
+        }
+        guard ok == 1 else { return nil }
+        return (out[2], out[1])
+    }
+
+    private var quantizedColumns: [Int] {
+        let s = samples
+        let pad = max(0, cols - s.count)
+        var padded = [Double](repeating: -1.0, count: cols)
+        for (i, v) in s.enumerated() {
+            padded[pad + i] = min(1.0, max(0.0, v))
+        }
+        var out = [UInt8](repeating: 255, count: cols)
+        _ = padded.withUnsafeBufferPointer { pb in
+            out.withUnsafeMutableBufferPointer { ob in
+                guard let pp = pb.baseAddress, let op = ob.baseAddress else { return UInt64(0) }
+                return vcore_metric_arch_cpu_cells(pp, pb.count, UInt64(rows), op, ob.count)
+            }
+        }
+        return out.map { $0 == 255 ? -1 : Int($0) }
+    }
+
+    private func loadColor(for f: Double) -> Color {
+        if MenuBarMetricAppearance.current == .arch {
+            let hex = MenuBarUsageBarSupport.currentColorHex(for: MenuBarUsageBarSupport.currentLevel(for: f))
+            let rgb = MenuBarUsageBarSupport.rgb(for: hex, fallback: MenuBarUsageBarSupport.defaultNormalColor)
+            return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+        }
+        return PanelMetricColor.cyan(for: colorScheme)
+    }
+
+    var body: some View {
+        let levels = quantizedColumns
+        let summary = stats
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Text(Self.gpuBadge)
+                    .font(.system(size: 8.4, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.primary.opacity(0.88))
+                    .lineLimit(1)
+                if let temperature {
+                    Text(MetricFormat.temperature(temperature, unit: temperatureUnit))
+                        .font(.system(size: 7.8, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer(minLength: 4)
+                if let summary {
+                    statChip("AVG", fraction: summary.avg)
+                    statChip("PK", fraction: summary.peak)
+                }
+            }
+
+            HStack(spacing: 2.0) {
+                ForEach(0..<cols, id: \.self) { col in
+                    let q = col < levels.count ? levels[col] : -1
+                    let recency = 0.42 + 0.58 * Double(col) / Double(max(1, cols - 1))
+                    let colColor = q >= 0 ? loadColor(for: Double(q) / Double(rows)) : .secondary
+                    VStack(spacing: 1.8) {
+                        ForEach((0..<rows).reversed(), id: \.self) { row in
+                            let isLit = q > row
+                            let rowBoost = 0.72 + 0.28 * Double(row + 1) / Double(rows)
+                            RoundedRectangle(cornerRadius: 0.9, style: .continuous)
+                                .fill(isLit ? colColor.opacity(min(1.0, recency * rowBoost)) : Color.primary.opacity(0.08))
+                                .frame(height: 5.0)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .animation(reduceMotion ? nil : .interpolatingSpring(stiffness: 260, damping: 24),
+                       value: levels)
+
+            HStack {
+                Text("HIST")
+                Spacer()
+                Text("NOW")
+            }
+            .font(.system(size: 7.2, weight: .semibold, design: .monospaced))
+            .foregroundStyle(.tertiary)
+        }
+        .padding(8)
+        .background(Color.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.35 : 0.14), lineWidth: 0.75)
+        )
+    }
+
+    private func statChip(_ tag: String, fraction: Double) -> some View {
+        let color = loadColor(for: fraction)
+        return HStack(spacing: 2) {
+            Text(tag)
+                .font(.system(size: 7.4, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.secondary)
+            Text("\(Int((fraction * 100).rounded()))%")
+                .font(.system(size: 7.8, weight: .bold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(color)
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 1)
+        .background(color.opacity(0.11), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+    }
+}
+
+/// Data-functional 48-cell (`24×2`) Unified Memory allocation card matching
+/// `CPUCoreMatrix`'s obsidian pixel-box aesthetic. Powered by Blood
+/// `vcore_metric_memory_segments` with exact kernel App / Wired / Compressed / Cached / Free counts.
 struct MemoryWaferCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -677,10 +850,11 @@ struct MemoryWaferCard: View {
     let compressedBytes: UInt64
     let cachedBytes: UInt64
     let totalBytes: UInt64
+    var swapBytes: UInt64? = nil
 
     private let cols = 24
     private let rows = 2
-    private var slots: Int { cols * rows }
+    private var slots: Int { cols * rows } // 48
 
     private var segments: (app: Int, wired: Int, compressed: Int, cached: Int) {
         var counts: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
@@ -721,31 +895,54 @@ struct MemoryWaferCard: View {
     }
 
     private var wiredColor: Color {
-        PanelMetricColor.cyan(for: colorScheme)
+        Color(red: 0.22, green: 0.74, blue: 0.97)
     }
 
     var body: some View {
         let seg = segments
         let freeColor = Color.primary.opacity(0.08)
-        VStack(alignment: .leading, spacing: 5) {
-            VStack(spacing: 2.5) {
+        let totalGB = Int((Double(totalBytes) / 1_073_741_824.0).rounded())
+        let accounted = appBytes + wiredBytes + compressedBytes + cachedBytes
+        let freeBytes = totalBytes > accounted ? totalBytes - accounted : 0
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Text("UNIFIED MEMORY · \(totalGB)GB")
+                    .font(.system(size: 8.2, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.primary.opacity(0.88))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if let swap = swapBytes, swap > 0 {
+                    Text("SWAP \(shortGB(swap))")
+                        .font(.system(size: 7.4, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(PanelMetricColor.yellow(for: colorScheme))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(PanelMetricColor.yellow(for: colorScheme).opacity(0.14),
+                                    in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                }
+                Text("\(shortGB(freeBytes)) FREE")
+                    .font(.system(size: 7.6, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+            }
+
+            VStack(spacing: 2.0) {
                 ForEach(0..<rows, id: \.self) { row in
-                    HStack(spacing: 2) {
+                    HStack(spacing: 1.8) {
                         ForEach(0..<cols, id: \.self) { col in
-                            let idx = row * cols + col
-                            RoundedRectangle(cornerRadius: 1.0, style: .continuous)
+                            let idx = col * rows + row
+                            RoundedRectangle(cornerRadius: 0.9, style: .continuous)
                                 .fill(cellColor(idx: idx, seg: seg, freeColor: freeColor))
-                                .frame(height: 5.5)
+                                .frame(height: 6.2)
                         }
                     }
                 }
             }
-            .padding(4)
-            .background(Color.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.35 : 0.12), lineWidth: 0.65)
-            )
             .animation(reduceMotion ? nil : .interpolatingSpring(stiffness: 260, damping: 24),
                        value: "\(seg.app)-\(seg.wired)-\(seg.compressed)-\(seg.cached)")
 
@@ -756,6 +953,12 @@ struct MemoryWaferCard: View {
                 legendChip("CSH", color: cachedColor, bytes: cachedBytes)
             }
         }
+        .padding(8)
+        .background(Color.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.35 : 0.14), lineWidth: 0.75)
+        )
     }
 
     private func cellColor(idx: Int, seg: (app: Int, wired: Int, compressed: Int, cached: Int), freeColor: Color) -> Color {
