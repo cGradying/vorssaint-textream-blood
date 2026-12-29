@@ -1429,6 +1429,33 @@ enum NotchTests {
         let emphasized = NotchHoverEmphasis.size(from: packedAgent.compactActivitySize, geometry: hoverGeo)
         suite.expect(emphasized.width == packedAgent.compactActivitySize.width,
                      "hover emphasis does not expand a left-packed strip into crowded right-side items")
+
+        // On macOS 27 without Accessibility, third-party items are unreadable via CG,
+        // so fail safe with trailing == 0 even when our own items sit far to the right.
+        let farRightOwn = [CGRect(x: 1500, y: camera.minY, width: 120, height: barHeight)]
+        let noAXGeo = base(rooms: nil)
+        let modernNoAX = NotchMenuBarSpace.measureSideRooms(
+            pid: nil, geometry: noAXGeo, primaryTop: screen.maxY, ownWindow: -1,
+            ownStatusItems: farRightOwn, allowPartialWithoutAccessibility: true,
+            unreadableModernStatusItems: true, hasAccessibility: { false })
+        suite.expect(modernNoAX != nil && modernNoAX?.rooms.trailing == 0
+                     && (modernNoAX?.rooms.leading ?? 0) > 200,
+                     "macOS 27 without Accessibility fails safe to trailing == 0 so strips pack left")
+        if let modernNoAX {
+            let modernPacked = base(rooms: modernNoAX.rooms).compactAgentGeometry(wing: 58)
+            var modernShifted = modernPacked
+            modernShifted.surfaceShift = modernPacked.compactActivitySurfaceShift
+            let modernFrame = modernShifted.frame(for: modernPacked.compactActivitySize)
+            suite.expect(modernPacked.compactActivityPacksLeading
+                         && abs(modernFrame.maxX - camera.maxX) <= 0.5,
+                         "macOS 27 no-AX agent strip packs cleanly inside the left wing")
+        }
+        let legacyNoAX = NotchMenuBarSpace.measureSideRooms(
+            pid: nil, geometry: noAXGeo, primaryTop: screen.maxY, ownWindow: -1,
+            ownStatusItems: farRightOwn, allowPartialWithoutAccessibility: true,
+            unreadableModernStatusItems: false, hasAccessibility: { false })
+        suite.expect((legacyNoAX?.rooms.trailing ?? 0) > 400,
+                     "pre-macOS 27 no-AX partial measurement preserves measured right room")
     }
 
     private static func menuSpaceReuseContracts(_ suite: TestSuite) {

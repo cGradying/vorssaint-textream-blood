@@ -16,15 +16,26 @@ enum NotchMenuBarSpace {
         let hasMenuItems: Bool
     }
 
+    static var defaultUnreadableModernStatusItems: Bool {
+        if #available(macOS 27, *) { return true }
+        return false
+    }
+
     /// Independent leading/trailing clearance around the camera.
-    /// On macOS 27 this reads `com.apple.MenuBarAgent` slots directly so a
-    /// background process spawning never causes `NotchStatusItemOwners` to fail closed.
-    /// When `allowPartialWithoutAccessibility` is true, AlloyBar's own status items
-    /// and any visible CG status windows still protect the right wing even before
-    /// Accessibility permission is granted.
+    /// On macOS 27 this reads `com.apple.MenuBarAgent` slots directly AND
+    /// best-effort owner extras so a background process spawning never causes
+    /// `NotchStatusItemOwners` to fail closed.
+    /// When `allowPartialWithoutAccessibility` is true:
+    /// - On macOS 27 (`unreadableModernStatusItems == true`), WindowServer merges
+    ///   all third-party status items into one `Menubar` window, so without AX
+    ///   permission they cannot be read — fail safe with `trailing == 0` so
+    ///   compact strips pack onto the open left side instead of covering icons.
+    /// - On earlier macOS, AlloyBar's own status items and CG status windows
+    ///   still protect the right wing.
     static func measureSideRooms(pid: pid_t?, geometry: NotchGeometry, primaryTop: CGFloat,
                                  ownWindow: Int, ownStatusItems: [CGRect] = [],
                                  allowPartialWithoutAccessibility: Bool = false,
+                                 unreadableModernStatusItems: Bool = defaultUnreadableModernStatusItems,
                                  hasAccessibility: () -> Bool = AXIsProcessTrusted) -> SideRoomReading? {
         let bar = CGRect(x: geometry.screen.minX, y: geometry.screen.maxY - geometry.menuBarHeight,
                          width: geometry.screen.width, height: geometry.menuBarHeight)
@@ -36,6 +47,12 @@ enum NotchMenuBarSpace {
         }
         guard hasAccessibility() else {
             guard allowPartialWithoutAccessibility else { return nil }
+            if unreadableModernStatusItems {
+                let cameraMinX = geometry.screen.midX - geometry.cameraWidth / 2
+                let leading = max(0, min(300, cameraMinX - geometry.screen.minX - 8))
+                return SideRoomReading(rooms: NotchMenuBarSideRooms(leading: leading, trailing: 0),
+                                       hasMenuItems: false)
+            }
             guard let rooms = NotchMenuBarLayout.measuredSideRooms(
                 screen: geometry.screen, cameraWidth: geometry.cameraWidth,
                 barHeight: geometry.menuBarHeight, menuItems: [],
@@ -56,19 +73,76 @@ enum NotchMenuBarSpace {
         let hasMenuItems = menuItems.contains(where: { !$0.intersection(bar).isEmpty })
         let requiresExtras: Bool
         if #available(macOS 27, *) { requiresExtras = true } else { requiresExtras = false }
+        var modernAXStatusCount = 0
         if requiresExtras {
-            let hosted = hostedStatusItems(bars: [0: bar], primaryTop: primaryTop)[0] ?? []
-            statusItems += hosted
+            let hosted = hostedStatusItemsForSideRooms(bar: bar, primaryTop: primaryTop, reader: reader)
+            let ownerExtras = NotchStatusItemOwners.shared.bestEffortFrames(reader: reader)
+            modernAXStatusCount = hosted.count + ownerExtras.count
+            statusItems += hosted + ownerExtras
         } else if let extras = NotchStatusItemOwners.shared.frames(reader: reader, modernBar: nil) {
             statusItems += extras
         }
         if !hasMenuItems && !allowPartialWithoutAccessibility { return nil }
-        guard let rooms = NotchMenuBarLayout.measuredSideRooms(
+        guard var rooms = NotchMenuBarLayout.measuredSideRooms(
             screen: geometry.screen, cameraWidth: geometry.cameraWidth,
             barHeight: geometry.menuBarHeight, menuItems: menuItems,
             statusItems: statusItems, physicalCamera: geometry.physicalCamera,
-            requireMenuItems: !allowPartialWithoutAccessibility) else { return nil }
+            requireMenuItems: !allowPartialWithoutAccessibility) else {
+            if unreadableModernStatusItems && allowPartialWithoutAccessibility && modernAXStatusCount == 0 {
+                let cameraMinX = geometry.screen.midX - geometry.cameraWidth / 2
+                let leading = max(0, min(300, cameraMinX - geometry.screen.minX - 8))
+                return SideRoomReading(rooms: NotchMenuBarSideRooms(leading: leading, trailing: 0),
+                                       hasMenuItems: hasMenuItems)
+            }
+            return nil
+        }
+        if unreadableModernStatusItems && allowPartialWithoutAccessibility && modernAXStatusCount == 0 {
+            rooms.trailing = 0
+        }
         return SideRoomReading(rooms: rooms, hasMenuItems: hasMenuItems)
+    }
+
+    /// Reads status item slots from every `com.apple.MenuBarAgent` window
+    /// intersecting `bar`, including one level of `kAXGroupRole` containers.
+    private static func hostedStatusItemsForSideRooms(bar: CGRect, primaryTop: CGFloat,
+                                                        reader: NotchMenuBarAXReader) -> [CGRect] {
+        var result: [CGRect] = []
+        let limit = 128
+        for host in NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MenuBarAgent") {
+            let app = AXUIElementCreateApplication(host.processIdentifier)
+            guard let windows = reader.children(app, attribute: kAXWindowsAttribute), windows.count <= 32 else { continue }
+            for window in windows {
+                guard let bounds = reader.frame(window),
+                      bounds.intersects(bar),
+                      bounds.height <= bar.height + 4,
+                      let children = reader.children(window), children.count <= limit else { continue }
+                for child in children where result.count < limit {
+                    guard let frame = reader.frame(child) else { continue }
+                    let role = reader.value(child, kAXRoleAttribute) as? String
+                    if role == kAXGroupRole as String,
+                       let nested = reader.children(child), !nested.isEmpty, nested.count <= limit {
+                        var addedNested = false
+                        for item in nested where result.count < limit {
+                            guard let nestedFrame = reader.frame(item),
+                                  NotchMenuBarLayout.isClickableStatusItem(
+                                      width: nestedFrame.width, height: nestedFrame.height, alpha: 1,
+                                      screen: bar, barHeight: bar.height),
+                                  bar.contains(CGPoint(x: nestedFrame.midX, y: nestedFrame.midY)) else { continue }
+                            result.append(nestedFrame.intersection(bar))
+                            addedNested = true
+                        }
+                        if addedNested { continue }
+                    }
+                    if NotchMenuBarLayout.isClickableStatusItem(
+                        width: frame.width, height: frame.height, alpha: 1,
+                        screen: bar, barHeight: bar.height),
+                       bar.contains(CGPoint(x: frame.midX, y: frame.midY)) {
+                        result.append(frame.intersection(bar))
+                    }
+                }
+            }
+        }
+        return result
     }
 
     static func measure(pid: pid_t, geometry: NotchGeometry, primaryTop: CGFloat,
@@ -269,6 +343,33 @@ final class NotchStatusItemOwners: @unchecked Sendable {
     private var searchedAt = Date.distantPast
     private var searching = false
     private let queue = DispatchQueue(label: "com.cgradying.alloybar.notch.status-item-owners", qos: .utility)
+
+    /// Status item frames from the latest discovered owners without failing
+    /// closed when unrelated background processes start or exit. Triggers a
+    /// background refresh when discovery is missing or stale.
+    fileprivate func bestEffortFrames(reader: NotchMenuBarAXReader) -> [CGRect] {
+        let running = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier))
+        let snapshot: Discovery?
+        lock.lock()
+        let elapsed = Date().timeIntervalSince(searchedAt)
+        let stale = discovery == nil || elapsed > Self.refreshInterval
+            || (running != searchedRunning && elapsed > Self.minimumSearchInterval)
+        if stale, !searching {
+            searching = true
+            queue.async { [self] in search() }
+        }
+        snapshot = discovery
+        lock.unlock()
+        guard let snapshot else { return [] }
+        var frames: [CGRect] = []
+        for pid in snapshot.owners where reader.timeRemaining > 0.005 {
+            guard let items = reader.extras(AXUIElementCreateApplication(pid)) else { continue }
+            for item in items.prefix(128) where reader.timeRemaining > 0.005 {
+                if let rect = reader.frame(item) { frames.append(rect) }
+            }
+        }
+        return frames
+    }
 
     /// Status item frames in the same flipped coordinates as the menus, or
     /// nil while the owners are unknown or a read runs out of time.

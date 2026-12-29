@@ -791,13 +791,13 @@ enum NotchMusicStripLayout {
 
     /// A short wing gives clearance back before the cover turns into a chip.
     static func coverInset(_ geometry: NotchGeometry) -> CGFloat {
-        max(0, min(geometry.compactMusicArtworkInset, geometry.compactActivityWingWidth
+        max(0, min(geometry.compactMusicArtworkInset, geometry.compactActivityLeadingWingWidth
                    - min(geometry.compactMusicArtworkSide, 20) - innerInset(geometry)))
     }
 
     static func coverSide(_ geometry: NotchGeometry) -> CGFloat {
         max(0, min(geometry.compactMusicArtworkSide,
-                   geometry.compactActivityWingWidth - coverInset(geometry) - innerInset(geometry)))
+                   geometry.compactActivityLeadingWingWidth - coverInset(geometry) - innerInset(geometry)))
     }
 
     /// A simulated camera has room for the track even when its wings disappear.
