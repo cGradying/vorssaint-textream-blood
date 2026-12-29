@@ -143,8 +143,11 @@ enum MenuBarStrip {
         private func paint(into pixels: UnsafeMutableRawPointer, stride: Int) -> Bool {
             let masks = MenuBarStrip.masks(for: reading)
             // In the order of the inks in `menu_strip.blood`.
+            let dot: Int = reading.dot ?? 0
+            let fixed: [Int] = [0xFFFFFF, 0, 0x0E1316, dot, 0x38BDF7, 0xFFB340, 0xF472B6]
+            let inks: [Int] = reading.colors + fixed
             var palette: [UInt8] = []
-            for ink in reading.colors + [0xFFFFFF, 0, 0x0E1316, reading.dot ?? 0, 0x38BDF7, 0xFFB340, 0xF472B6] {
+            for ink in inks {
                 palette.append(UInt8(ink >> 16 & 255))
                 palette.append(UInt8(ink >> 8 & 255))
                 palette.append(UInt8(ink & 255))
