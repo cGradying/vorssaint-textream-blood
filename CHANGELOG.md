@@ -12,6 +12,7 @@ Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signin
 ### Added
 - **The island packs left of the camera** when menu bar icons crowd its right side.
 - **CPU and GPU pills update every second** from a small sampler of their own in Rust. Everything else keeps the chosen interval.
+- **The local model on the AI page.** While DeepSeek Harness is installed, the page's top row shows whether Qwen4 35B is off, loading, ready or could not start, with a menu to open it or stop it and free its memory. It listens only while the page is open and never polls.
 
 ### Changed & Fixed
 - **The closed panel no longer keeps working.** Its live sections stayed mounted after it closed, so every reading was still laid out and an open row went on scanning processes. In a test copy of the app, CPU use after closing the panel fell from a median of 4.7% to 0.7%.

@@ -20,6 +20,7 @@ struct NotchAgentsView: View {
     @AppStorage(DefaultsKey.notchAgentsCopilot) private var copilot = true
     @AppStorage(DefaultsKey.notchAgentsCursor) private var cursor = true
     @AppStorage(DefaultsKey.notchAgentsAntigravity) private var antigravity = true
+    @State private var localAI: LocalAI?
 
     private var text: NotchAgentStrings { FeatureStrings.notchAgents(l10n.language) }
     private var chosenPeriod: AgentPeriod { AgentPeriod(rawValue: period) ?? .today }
@@ -79,8 +80,11 @@ struct NotchAgentsView: View {
             }
         }
         .frame(width: size.width, height: size.height, alignment: .top)
+        .notchBand(trailing: { if let localAI { NotchLocalAIMenu(state: localAI) } })
         .environment(\.locale, l10n.language.formattingLocale())
+        .onReceive(LocalAI.changes) { localAI = $0 }
         .onAppear {
+            localAI = LocalAI.current()
             usage.pageDidAppear(preview: preview)
             accounts.pageDidAppear(preview: preview)
         }
