@@ -4,8 +4,8 @@ Pure-logic hot-path kernels written in [Blood `v0.0.25`](https://github.com/anom
 
 ## Architecture
 
-- **20 logic modules + `package.blood`** (`5,212` LOC)
-- **74 `@export("vcore_*")` C-ABI entry points** (`79` `T _vcore_*` symbols including 5 runtime hooks)
+- **21 logic modules + `package.blood`** (`5,842` LOC)
+- **83 `@export("vcore_*")` C-ABI entry points** (`88` `T _vcore_*` symbols including 5 runtime hooks)
 - **Hybrid Blood ↔ Rust cross-language FFI**: `recorder_timeline.blood` declares `extern service RustMotion` and directly invokes Rust's `_vrs_motion_resample_points`, `_vrs_motion_filtfilt`, and `_vrs_motion_anchor_batch` inside `vcore_motion_solve_timeline` (resolved at final link time against `libvorssaint_rust_core.a`).
 - **31+ Swift integration sites** — every call site checks `vcore_last_trap_code() == 0` and falls back to the original Swift implementation on traps, non-ASCII text, multi-scalar graphemes (e.g. ZWJ emoji, NFD combining sequences), buffer truncation, or edge-case Unicode ordering.
 - **No external dependencies or dynamic runtime** — built statically with `--release --emit staticlib --opt 3 --rt-prefix vcore`.
@@ -26,6 +26,7 @@ Pure-logic hot-path kernels written in [Blood `v0.0.25`](https://github.com/anom
 | `semver.blood` | `vcore_semver_compare`, `vcore_semver_is_newer` | `UpdateServiceSupport.swift` |
 | `fan_curve.blood` | `vcore_fan_interpolate`, `vcore_fan_target_rpm_matches` | `FanControlSupport.swift` |
 | `metrics.blood` | `vcore_metric_memory_used`, `vcore_metric_app_memory`, `vcore_metric_scale_1024`, `vcore_vad_process` | `MetricFormat.swift`, `TeleprompterVoiceActivityDetector.swift` |
+| `menu_strip.blood` | `vcore_strip_plan` *(painted by Rust `vrs_strip_raster`)* | `MenuBarStrip.swift` |
 | `agent_pricing.blood` | `vcore_agent_compute_cost` | `AgentPricing.swift` |
 | `calc.blood` | `vcore_calc_looks_like_date_or_time`, `vcore_calc_expr_without_equals`, `vcore_calc_fraction_digits`, `vcore_calc_feet_and_inches`, `vcore_calc_significant_rounded` | `CommandBarCalculator.swift` |
 | `scratchpad.blood` | `vcore_scratchpad_sanitized_text_size`, `vcore_scratchpad_sanitized_opacity`, `vcore_scratchpad_line_starts`, `vcore_scratchpad_task_marker`, `vcore_scratchpad_task_box_at` | `ScratchpadSupport.swift` |

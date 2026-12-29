@@ -461,7 +461,9 @@ private struct EnergyAppsBreakdown: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var monitor = SystemMonitor.shared
     @AppStorage(DefaultsKey.monitorInterval) private var monitorInterval = 2
-    @State private var expanded = false
+    @Environment(\.notchPresentation) private var inNotch
+    private static var kept: Bool?
+    @State private var expanded = kept ?? false
     @State private var rows: [ProcessUsage] = []
     @State private var loading = false
     @State private var lastRefresh = Date.distantPast
@@ -511,6 +513,7 @@ private struct EnergyAppsBreakdown: View {
             refresh()
         }
         .onDisappear {
+            Self.kept = MenuPanelFocus.keeps(expanded, inNotch: inNotch)
             expanded = false
             requestID = UUID()
             rows = []

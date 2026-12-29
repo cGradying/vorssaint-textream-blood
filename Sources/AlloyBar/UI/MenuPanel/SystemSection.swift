@@ -28,9 +28,11 @@ struct SystemSection: View {
     @Environment(\.colorScheme) private var colorScheme
     var collapsible = true
     let showConnectedDevices: () -> Void
-    @State private var expanded: BreakdownKind?
+    @Environment(\.notchPresentation) private var inNotch
+    private static var kept: (expanded: BreakdownKind?, cpuApps: Bool)?
+    @State private var expanded = kept?.expanded
     @State private var alertsExpanded = false
-    @State private var cpuAppsExpanded = true
+    @State private var cpuAppsExpanded = kept?.cpuApps ?? true
     @State private var breakdownRows: [ProcessUsage] = []
     @State private var breakdownIsLoading = false
     @State private var lastBreakdownRefresh = Date.distantPast
@@ -85,6 +87,7 @@ struct SystemSection: View {
             refreshBreakdown()
         }
         .onDisappear {
+            Self.kept = MenuPanelFocus.keeps((expanded, cpuAppsExpanded), inNotch: inNotch)
             breakdownSerial &+= 1
             expanded = nil
             breakdownRows = []

@@ -3,7 +3,6 @@
 
 import AppKit
 import Combine
-import VorssaintBloodCore
 
 /// Owns the menu bar presence: the black hole glyph, the optional countdown
 /// title and the tooltip. Click handling is delegated back to the AppDelegate.
@@ -30,10 +29,14 @@ final class StatusItemController {
     private var combinedMetricHitRuns: [CombinedMetricHitRun] = []
     private var cancellables = Set<AnyCancellable>()
     private var titleTimer: Timer?
-    private var archAnimSnapshot: SystemSnapshot?
-    private var archAnimTargetSnapshot: SystemSnapshot?
-    private var archAnimStep = 0
-    private var archAnimWorkItem: DispatchWorkItem?
+    private var lastBeat: MenuBarPulse.Beat?
+    private lazy var pulse = MenuBarPulse { [weak self] beat in
+        guard let self else { return }
+        // Opening the panel is not a load worth showing.
+        let isHeld = ProcessInfo.processInfo.systemUptime < SystemMonitor.shared.suppressGPUReadsUntil
+        self.lastBeat = .init(cpu: beat.cpu, cores: beat.cores, gpu: isHeld ? self.lastBeat?.gpu : beat.gpu)
+        self.refresh()
+    }
     private var defaultsObserver: NSObjectProtocol?
     /// Last combination applied by updateIconAppearance, so refresh ticks
     /// don't re-render an unchanged icon every 2 seconds.
@@ -244,6 +247,12 @@ final class StatusItemController {
             }
             .store(in: &cancellables)
 
+        // The Arch pills are shown differently with a second display.
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refresh() }
+            .store(in: &cancellables)
+
         NotificationCenter.default.publisher(for: NotchService.fullscreenVisibilityDidChange)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] notification in
@@ -324,6 +333,8 @@ final class StatusItemController {
         let interval = Defaults.sanitizedMonitorInterval(defaults.integer(forKey: DefaultsKey.monitorInterval))
         SystemMonitor.shared.setInterval(seconds: interval)
         SystemMonitor.shared.setMenuBarActive(MenuBarMetric.anyEnabled(in: defaults))
+        let metrics = MenuBarMetricAppearance.current == .arch ? MenuBarMetric.enabled(in: defaults) : []
+        pulse.setActive(cpu: metrics.contains(.cpu), gpu: metrics.contains(.gpu))
     }
 
     private func syncTitleTimer(keepAwakeActive: Bool,
@@ -553,104 +564,18 @@ final class StatusItemController {
                 DispatchQueue.main.async { [weak self] in self?.refresh() }
             }
         }
-        performRefresh()
+        // System colours in the pills are the ones of the menu bar.
+        (statusItem?.button?.effectiveAppearance ?? NSApp.effectiveAppearance)
+            .performAsCurrentDrawingAppearance { performRefresh() }
     }
 
-    /// Zero-idle-overhead burst interpolation for Arch pixel-box indicators.
-    /// When a reading moves meaningfully in `.arch` mode, emits 3 short eased
-    /// frames (`0.085s` apart) via Blood `vcore_metric_anim_step`, then snaps
-    /// cleanly to `live` and leaves zero timers running at rest.
-    private func animatedArchSnapshot(for live: SystemSnapshot) -> SystemSnapshot {
-        guard MenuBarMetricAppearance.current == .arch,
-              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-            archAnimWorkItem?.cancel()
-            archAnimWorkItem = nil
-            archAnimSnapshot = live
-            archAnimTargetSnapshot = live
-            archAnimStep = 0
-            return live
-        }
-        // If we are currently mid-burst for this exact target, return the frame.
-        if let current = archAnimSnapshot,
-           let target = archAnimTargetSnapshot,
-           archAnimStep > 0,
-           target.cpuUsage == live.cpuUsage,
-           target.gpuUsage == live.gpuUsage,
-           target.memoryUsed == live.memoryUsed,
-           target.cpuCoreUsage == live.cpuCoreUsage {
-            return current
-        }
-        guard let prev = archAnimSnapshot else {
-            archAnimSnapshot = live
-            archAnimTargetSnapshot = live
-            return live
-        }
-        let cpuMoved = abs((live.cpuUsage ?? 0) - (prev.cpuUsage ?? 0)) >= 0.03
-        let gpuMoved = abs((live.gpuUsage ?? 0) - (prev.gpuUsage ?? 0)) >= 0.03
-        let coreMoved = live.cpuCoreUsage.count == prev.cpuCoreUsage.count && zip(live.cpuCoreUsage, prev.cpuCoreUsage).contains {
-            guard let a = $0, let b = $1 else { return false }
-            return abs(a - b) >= 0.12
-        }
-        guard cpuMoved || gpuMoved || coreMoved else {
-            archAnimWorkItem?.cancel()
-            archAnimWorkItem = nil
-            archAnimSnapshot = live
-            archAnimTargetSnapshot = live
-            archAnimStep = 0
-            return live
-        }
-        archAnimWorkItem?.cancel()
-        archAnimTargetSnapshot = live
-        archAnimStep = 1
-        let firstFrame = stepArchSnapshot(from: prev, toward: live, dt: 0.085, final: false)
-        archAnimSnapshot = firstFrame
-        scheduleArchAnimFrame(step: 2, target: live)
-        return firstFrame
-    }
-
-    private func scheduleArchAnimFrame(step: Int, target: SystemSnapshot) {
-        let item = DispatchWorkItem { [weak self] in
-            guard let self,
-                  MenuBarMetricAppearance.current == .arch,
-                  !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-            let isFinal = step >= 3
-            if isFinal {
-                self.archAnimSnapshot = target
-                self.archAnimTargetSnapshot = target
-                self.archAnimStep = 0
-                self.archAnimWorkItem = nil
-                self.refresh()
-                return
-            }
-            let current = self.archAnimSnapshot ?? target
-            self.archAnimSnapshot = self.stepArchSnapshot(from: current, toward: target, dt: 0.085, final: false)
-            self.archAnimStep = step
-            self.refresh()
-            self.scheduleArchAnimFrame(step: step + 1, target: target)
-        }
-        archAnimWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.085, execute: item)
-    }
-
-    private func stepArchSnapshot(from current: SystemSnapshot,
-                                  toward target: SystemSnapshot,
-                                  dt: Double,
-                                  final: Bool) -> SystemSnapshot {
-        if final { return target }
-        var next = target
-        if let c = current.cpuUsage, let t = target.cpuUsage {
-            next.cpuUsage = vcore_metric_anim_step(c, t, dt, 11.0)
-        }
-        if let c = current.gpuUsage, let t = target.gpuUsage {
-            next.gpuUsage = vcore_metric_anim_step(c, t, dt, 11.0)
-        }
-        if current.cpuCoreUsage.count == target.cpuCoreUsage.count {
-            next.cpuCoreUsage = zip(current.cpuCoreUsage, target.cpuCoreUsage).map { c, t in
-                guard let c, let t else { return t }
-                return vcore_metric_anim_step(c, t, dt, 11.0)
-            }
-        }
-        return next
+    /// Writes a metric title only when it differs. The Arch pills live in
+    /// layers over it, so a new reading there leaves the title as it was.
+    private static func setMetricTitle(_ title: NSAttributedString, on button: NSStatusBarButton) {
+        let hasPills = MenuBarMetricAppearance.current == .arch
+        let changed = !MenuBarSpacingSupport.metricTitleMatches(title, current: button.attributedTitle)
+        if changed { button.attributedTitle = title }
+        if hasPills || changed { MenuBarStripOverlay.sync(button, titleChanged: changed) }
     }
 
     private func performRefresh() {
@@ -658,8 +583,7 @@ final class StatusItemController {
         let manager = KeepAwakeManager.shared
         let strings = L10n.shared.s
         let defaults = UserDefaults.standard
-        let liveSnapshot = SystemMonitor.shared.snapshot
-        let snapshot = animatedArchSnapshot(for: liveSnapshot)
+        let snapshot = MenuBarPulse.merge(pulse.isRunning ? lastBeat : nil, into: SystemMonitor.shared.snapshot)
         let metrics = MenuBarMetric.enabled(in: defaults)
         let separateMetrics = defaults.bool(forKey: DefaultsKey.menuBarSeparateMetrics)
 
@@ -721,6 +645,7 @@ final class StatusItemController {
         if title.length == 0 {
             if button.attributedTitle.length != 0 {
                 button.attributedTitle = NSAttributedString(string: "")
+                MenuBarStripOverlay.sync(button, titleChanged: true)
             }
             if button.imagePosition != .imageOnly {
                 button.imagePosition = .imageOnly
@@ -768,9 +693,7 @@ final class StatusItemController {
             if button.font?.isEqual(font) != true {
                 button.font = font
             }
-            if !MenuBarSpacingSupport.metricTitleMatches(full, current: button.attributedTitle) {
-                button.attributedTitle = full
-            }
+            Self.setMetricTitle(full, on: button)
             if button.imagePosition != .imageLeading {
                 button.imagePosition = .imageLeading
             }
@@ -852,9 +775,7 @@ final class StatusItemController {
             if button.font?.isEqual(font) != true {
                 button.font = font
             }
-            if !MenuBarSpacingSupport.metricTitleMatches(full, current: button.attributedTitle) {
-                button.attributedTitle = full
-            }
+            Self.setMetricTitle(full, on: button)
             if button.image !== Self.emptyStatusImage {
                 button.image = Self.emptyStatusImage
             }

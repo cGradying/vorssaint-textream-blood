@@ -355,10 +355,6 @@ test "metric memory math, scaling, and vad" {
     let cell_src: [f64; 4] = [0.0f64, 0.5f64, 1.0f64, -1.0f64]
     assert arch_cpu_cells(cell_src, 4u64, mut cells) == 4u64
     assert cells[0u64] == 0u8 && cells[1u64] == 2u8 && cells[2u64] == 4u8 && cells[3u64] == 255u8
-
-    let stepped = metric_anim_step(0.0f64, 1.0f64, 0.08f64, 12.0f64)
-    assert stepped > 0.5f64 && stepped < 1.0f64
-    assert metric_anim_step(0.999f64, 1.0f64, 0.016f64, 12.0f64) == 1.0f64
 }
 
 /// Distributes a discrete memory wafer across `[app, wired, compressed, cached]`
@@ -430,6 +426,17 @@ pub fn metric_disk_blocks(
     1u8
 }
 
+/// Lit rows out of `rows` for one core's load; 255 when it is missing. From 3%
+/// something is always lit.
+priv fn arch_cell(load: f64, rows: u64) -> u64 {
+    if load < 0.0f64 { return 255u64 }
+    let max_r = if rows > 254u64 { 254u64 } else { rows };
+    let clamped = if load > 1.0f64 { 1.0f64 } else { load };
+    let lit = (clamped * max_r.to_f64()).round().to_u64();
+    if clamped >= 0.03f64 && lit == 0u64 { lit = 1u64; }
+    if lit > max_r { max_r } else { lit }
+}
+
 /// Quantizes per-core usage (`0...1`, `< 0` missing) into discrete pixel-box
 /// row counts (`0...rows`, or `255` sentinel for missing/baseline core).
 @export("vcore_metric_arch_cpu_cells")
@@ -438,42 +445,10 @@ pub fn arch_cpu_cells(usage: [f64], rows: u64, mut out_cells: [u8]) -> u64 {
     let cap = out_cells.len();
     let count = if n < cap { n } else { cap };
     if count == 0u64 || rows == 0u64 { return 0u64 }
-    let max_r = if rows > 254u64 { 254u64 } else { rows };
-    let r_f = max_r.to_f64();
     let i = 0u64;
     while i < count {
-        let v = usage[i];
-        if v < 0.0f64 {
-            out_cells[i] = 255u8;
-        } else {
-            let clamped = if v > 1.0f64 { 1.0f64 } else { v };
-            let lit = (clamped * r_f).round().to_u64();
-            if clamped >= 0.03f64 && lit == 0u64 { lit = 1u64; }
-            if lit > max_r { lit = max_r; }
-            out_cells[i] = lit.to_u8();
-        }
+        out_cells[i] = arch_cell(usage[i], rows).to_u8();
         i += 1u64;
     }
     count
-}
-
-/// Exponential ease-out step shared across CPU pixel-box, RAM wafer, and disk
-/// LED animations. Snaps cleanly to `target` when residual < 0.002.
-@export("vcore_metric_anim_step")
-pub fn metric_anim_step(current: f64, target: f64, dt_sec: f64, speed: f64) -> f64 {
-    let diff = target - current;
-    let abs_diff = if diff < 0.0f64 { -diff } else { diff };
-    if abs_diff < 0.002f64 || dt_sec <= 0.0f64 || speed <= 0.0f64 { return target }
-    let k = dt_sec * speed;
-    let alpha = if k >= 12.0f64 {
-        1.0f64
-    } else {
-        // 4th-order Padé-like smooth exp(-k) approximation (no libm dep in Blood)
-        let denom = 1.0f64 + k + 0.5f64 * k * k + (k * k * k) / 6.0f64 + (k * k * k * k) / 24.0f64;
-        1.0f64 - 1.0f64 / denom
-    };
-    let next = current + diff * alpha;
-    let rem = target - next;
-    let abs_rem = if rem < 0.0f64 { -rem } else { rem };
-    if abs_rem < 0.002f64 { target } else { next }
 }

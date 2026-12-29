@@ -14,6 +14,7 @@ Zero-dependency Rust (`std`-only) static library (`libvorssaint_rust_core.a`, `v
 - `window_layout.rs` — all 41 tiling rectangles, screen/window gap clamping, anchored rects, directional neighbour search, settle tolerance check
 - `peripheral_battery.rs` — ASCII percent parsing, device kind classification (text + HID usages), Bluetooth refresh throttle
 - `scroll_media.rs` — video/GIF target-size plans, GIF start FPS, discrete/linear scroll tick normalization, spring solver benchmark kernel
+- `strip_raster.rs` — paints the menu bar pills planned by Blood's `vcore_strip_plan` into a premultiplied BGRA surface
 
 ## Build
 
