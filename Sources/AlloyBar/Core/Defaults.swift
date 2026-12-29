@@ -996,7 +996,6 @@ enum DefaultsKey {
     static let notchHideUntilHover = "notchHideUntilHover"
     static let notchHiddenShowsActivity = "notchHiddenShowsActivity"
     static let notchCoversMenus = "notchCoversMenus"
-    static let notchRelocateCoveredIcons = "notchRelocateCoveredIcons"
     static let notchLowBatteryTint = "notchLowBatteryTint"
     static let notchLowBatteryThreshold = "notchLowBatteryThreshold"
     static let notchLowBatteryEarly = "notchLowBatteryEarly"
@@ -1627,7 +1626,6 @@ enum Defaults {
         DefaultsKey.notchHideUntilHover: false,
         DefaultsKey.notchHiddenShowsActivity: false,
         DefaultsKey.notchCoversMenus: true,
-        DefaultsKey.notchRelocateCoveredIcons: true,
         DefaultsKey.notchLowBatteryTint: false,
         DefaultsKey.notchLowBatteryThreshold: NotchSupport.defaultLowBatteryThreshold,
         DefaultsKey.notchLowBatteryEarly: false,

@@ -319,6 +319,11 @@ final class NotchService: ObservableObject {
     private var hostedStatusGeneration = 0
     private var lastHostedStatusRead: TimeInterval = -.infinity
     private var hostedStatusFrames: [CGDirectDisplayID: [CGRect]] = [:]
+    private var sideRoomTimer: Timer?
+    private var sideRoomReading = false
+    private var sideRoomGeneration = 0
+    private var lastSideRoomActivity: NotchCompactActivity?
+    private var lastMeasuredLeading: [pid_t: CGFloat] = [:]
     /// The status windows the CG check last found over the resting footprint.
     private var cgStatusItems: [CGRect] = []
     private var cgStatusItemOverlap: Bool { !cgStatusItems.isEmpty }
@@ -740,6 +745,7 @@ final class NotchService: ObservableObject {
             let room = max(0, (geometry.screen.width - 24 - NotchActivityPickerLayout.horizontalInset * 2
                                - geometry.cameraWidth) / 2)
             geometry.compactSideRoom = min(geometry.compactSideRoom ?? 0, room)
+            geometry.measuredSideRooms = nil
         }
         switch activity {
         case .music: return geometry.compactMusicGeometry
@@ -1083,27 +1089,37 @@ final class NotchService: ObservableObject {
         if peeking { return geometry.peek }
         if showsCompactActivityPicker { return compactActivityPickerLayout.size }
         if compactActivity != nil {
-            var resting = compactActivityGeometry.compactActivitySize
+            let strip = compactActivityGeometry
+            var resting = strip.compactActivitySize
             // A strip naming its song reaches further on its cover's side,
             // where the emphasis has the least room.
             let named = namedMusicWings
-            if let named { resting.width += named.leading - named.trailing }
+            if let named { resting.width = strip.cameraWidth + named.leading + named.trailing }
+            var hoverGeometry = geometry
+            hoverGeometry.surfaceShift = named.map { ($0.trailing - $0.leading) / 2 } ?? strip.compactActivitySurfaceShift
             return hoverEmphasized
-                ? NotchHoverEmphasis.size(from: resting, geometry: geometry,
-                                          reach: named.map { ($0.leading - $0.trailing) / 2 } ?? 0)
+                ? NotchHoverEmphasis.size(from: resting, geometry: hoverGeometry)
                 : resting
         }
-        let resting = geometry.restingSize(showsContent: idleContent != .none || mascotShows(on: geometry))
-        return hoverEmphasized ? NotchHoverEmphasis.size(from: resting, geometry: geometry) : resting
+        let showsResting = idleContent != .none || mascotShows(on: geometry)
+        let resting = geometry.restingSize(showsContent: showsResting)
+        var hoverGeometry = geometry
+        hoverGeometry.surfaceShift = showsResting ? geometry.restingSurfaceShift : 0
+        return hoverEmphasized ? NotchHoverEmphasis.size(from: resting, geometry: hoverGeometry) : resting
     }
 
     /// How far the island's centre sits right of the camera's. Only a closed
-    /// notice beside a camera, or the music strip naming its song, reaches
+    /// notice beside a camera, or a left-packed / named strip, reaches
     /// further toward its wider side. A capsule runs its strips end to end.
     var surfaceShift: CGFloat {
-        guard !geometry.floats, !fullscreenCompact, captureControls == nil, !expanded, !dragPlaceholder else { return 0 }
+        guard !geometry.floats, !fullscreenCompact, captureControls == nil, !expanded,
+              !dragPlaceholder, !peeking, !showsCompactActivityPicker else { return 0 }
         if let notice { return noticeExpanded ? 0 : geometry.noticeShift(notice.wings(in: geometry)) }
-        return namedMusicWings.map { ($0.trailing - $0.leading) / 2 } ?? 0
+        if compactActivity != nil {
+            if let named = namedMusicWings { return (named.trailing - named.leading) / 2 }
+            return compactActivityGeometry.compactActivitySurfaceShift
+        }
+        return (idleContent != .none || mascotShows(on: geometry)) ? geometry.restingSurfaceShift : 0
     }
 
     /// The open island around the Command Bar: the bar's width within the
@@ -1433,9 +1449,12 @@ final class NotchService: ObservableObject {
         sectionScroll = NotchSectionScroll()
         stopMenuSpaceMonitoring()
         stopHostedStatusMonitoring()
-        NotchMenuBarOverflowService.shared.stop()
+        stopSideRoomMonitoring()
         menuSpaceRoom = nil
         geometry.compactSideRoom = nil
+        geometry.measuredSideRooms = nil
+        geometry.preferPackedLeading = false
+        lastMeasuredLeading.removeAll()
         hoverWork?.cancel(); hoverWork = nil
         noticeWork?.cancel(); noticeWork = nil
         endDeparture()
@@ -3276,7 +3295,7 @@ final class NotchService: ObservableObject {
         // A preview opens over a strip without wings, as a capsule's is where
         // the menus leave it little room.
         return !UserDefaults.standard.bool(forKey: DefaultsKey.notchHoverExpands)
-            && compactActivityGeometry.compactActivityWingWidth > 0
+            && compactActivityGeometry.compactActivityLeadingWingWidth > 0
     }
 
     /// The strip shows the song's name for the pointer resting on its cover.
@@ -3293,7 +3312,7 @@ final class NotchService: ObservableObject {
         let live = NotchMusicService.shared.playback
         let track = (heldMusic ?? musicStripStandIn(for: live))?.playback.track ?? live?.track
         return NotchMusicStripLayout.namedWings(title: track?.title, artist: track?.artist, geometry: compactActivityGeometry,
-                                                room: geometry.compactSideRoom ?? 0)
+                                                room: geometry.measuredSideRooms?.leading ?? geometry.compactSideRoom ?? 0)
     }
 
     /// Whether a reading is the song paused from the strip's button, or one
@@ -3646,10 +3665,22 @@ final class NotchService: ObservableObject {
         if geometry.floats { size.width = min(size.width, NotchCapsuleLayout.availableWidth(geometry)) }
         // The menu bar still gets these clicks, so beside a camera a notice
         // leaves the items under its wings alone, as an activity's strip does.
+        let shift: CGFloat = if geometry.floats {
+            0
+        } else if compactActivityIsVisible {
+            geometry.compactActivitySurfaceShift
+        } else if let stripNotice {
+            self.geometry.noticeShift(stripNotice.wings(in: self.geometry))
+        } else {
+            0
+        }
         let area = geometry.activationArea(in: size, hasHeader: peeking,
                                            compactActivity: compactActivityIsVisible || stripNotice != nil)
+            .offsetBy(dx: -shift, dy: 0)
         guard !area.isEmpty else { return nil }
-        let frame = geometry.frame(for: size)
+        var presented = geometry
+        presented.surfaceShift = shift
+        let frame = presented.frame(for: size)
         return CGRect(x: frame.minX + area.minX, y: frame.maxY - area.maxY, width: area.width, height: area.height)
     }
 
@@ -3889,7 +3920,7 @@ final class NotchService: ObservableObject {
     /// Modern macOS hosts status items behind one menu-bar window. Sampling
     /// just that AX host also gives every passive copy its display's slots.
     private func syncHostedStatusMonitoring() {
-        syncOverflowTray()
+        syncSideRoomMonitoring()
         guard #available(macOS 27, *), running, !suspended, AXIsProcessTrusted(), compactActivity == nil,
               (restingMenuSpaceFrame != nil && !hiddenInFullscreen && !hiddenUntilHover && displayHasMenuBar)
                 || showsOnAllDisplays && !NotchSupport.hidesUntilHover() else {
@@ -3913,22 +3944,6 @@ final class NotchService: ObservableObject {
         readHostedStatusItems()
     }
 
-    private func syncOverflowTray() {
-        let active = running && !suspended && !hiddenInFullscreen && !hiddenUntilHover
-            && displayHasMenuBar && !geometry.floats && !expanded && !peeking
-            && !dragPlaceholder && captureControls == nil && !showsCompactActivityPicker
-        var presented = geometry
-        presented.surfaceShift = surfaceShift
-        let islandFrame = presented.frame(for: surfaceSize)
-        NotchMenuBarOverflowService.shared.update(.init(
-            active: active,
-            screen: geometry.screen,
-            barHeight: geometry.menuBarHeight,
-            islandFrame: islandFrame,
-            physicalCamera: geometry.physicalCamera,
-            showsInCaptures: NotchSupport.showsInCaptures()))
-    }
-
     private func stopHostedStatusMonitoring() {
         if let timer = hostedStatusTimer {
             timer.invalidate()
@@ -3937,6 +3952,92 @@ final class NotchService: ObservableObject {
         }
         lastHostedStatusRead = -.infinity
         hostedStatusFrames.removeAll()
+    }
+
+    private func syncSideRoomMonitoring() {
+        let wanted = running && !suspended && !hiddenInFullscreen && displayHasMenuBar
+            && !geometry.floats && (geometry.isNotched || !NotchSupport.coversMenus())
+            && (compactActivity != nil || idleContent != .none || notice != nil || mascotWantsRoom)
+        guard wanted else {
+            stopSideRoomMonitoring()
+            return
+        }
+        guard sideRoomTimer == nil else {
+            if compactActivity != lastSideRoomActivity {
+                lastSideRoomActivity = compactActivity
+                readSideRooms()
+            }
+            return
+        }
+        lastSideRoomActivity = compactActivity
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.readSideRooms() }
+        timer.tolerance = 0.25
+        sideRoomTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        readSideRooms()
+    }
+
+    private func stopSideRoomMonitoring() {
+        if let timer = sideRoomTimer {
+            timer.invalidate()
+            sideRoomTimer = nil
+            sideRoomGeneration += 1
+        }
+        sideRoomReading = false
+        lastSideRoomActivity = nil
+    }
+
+    private func readSideRooms() {
+        guard sideRoomTimer != nil, !sideRoomReading else { return }
+        sideRoomReading = true
+        let generation = sideRoomGeneration
+        let geometry = geometry
+        let primaryTop = NSScreen.screens.first?.frame.maxY ?? geometry.screen.maxY
+        let window = panel?.windowNumber ?? -1
+        let pid = NSWorkspace.shared.menuBarOwningApplication?.processIdentifier
+            ?? (NSApp.isActive ? getpid() : nil)
+        let ownItems = NotchMenuBarSpace.ownStatusItemFrames?(geometry.screen, geometry.menuBarHeight) ?? []
+        let allowPartial = geometry.isNotched && NotchSupport.coversMenus()
+        menuSpaceQueue.async { [weak self] in
+            let reading = NotchMenuBarSpace.measureSideRooms(
+                pid: pid, geometry: geometry, primaryTop: primaryTop,
+                ownWindow: window, ownStatusItems: ownItems,
+                allowPartialWithoutAccessibility: allowPartial)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.sideRoomReading = false
+                guard self.sideRoomTimer != nil, self.sideRoomGeneration == generation else { return }
+                if let reading {
+                    var rooms = reading.rooms
+                    if let pid {
+                        if reading.hasMenuItems {
+                            self.lastMeasuredLeading[pid] = rooms.leading
+                        } else if let cached = self.lastMeasuredLeading[pid] {
+                            rooms.leading = min(rooms.leading, cached)
+                        }
+                    }
+                    self.applyMeasuredSideRooms(rooms)
+                } else {
+                    self.applyMeasuredSideRooms(nil)
+                }
+            }
+        }
+    }
+
+    private func applyMeasuredSideRooms(_ rooms: NotchMenuBarSideRooms?) {
+        let wasPacked = compactActivity != nil
+            ? compactActivityGeometry.compactActivityPacksLeading
+            : geometry.restingWings.packsLeading
+        let previousSize = surfaceSize
+        let previousShift = surfaceShift
+        geometry.preferPackedLeading = wasPacked
+        geometry.measuredSideRooms = rooms
+        let nowPacked = compactActivity != nil
+            ? compactActivityGeometry.compactActivityPacksLeading
+            : geometry.restingWings.packsLeading
+        if surfaceSize != previousSize || surfaceShift != previousShift || nowPacked != wasPacked {
+            refreshPresentation(animated: true)
+        }
     }
 
     private var hostedMenuBars: [CGDirectDisplayID: CGRect] {
@@ -4284,7 +4385,11 @@ final class NotchService: ObservableObject {
         displayID = screen.notchDisplayID
         var next = baseGeometry(for: screen)
         let sameMenuBar = next.hasSameMenuBar(as: geometry)
-        if sameMenuBar { next.compactSideRoom = geometry.compactSideRoom }
+        if sameMenuBar {
+            next.compactSideRoom = geometry.compactSideRoom
+            next.measuredSideRooms = geometry.measuredSideRooms
+            next.preferPackedLeading = geometry.preferPackedLeading
+        }
         let access = NotchQuickAccessConfiguration.current()
         next.quickAccessBottomInset = access.hasBottom ? NotchQuickAccessLayout.gutter : 0
         // Read with the floating buttons rather than on every layout pass,
@@ -4296,8 +4401,11 @@ final class NotchService: ObservableObject {
         if !sameMenuBar {
             resetStatusItemOverlap()
             menuSpaceRoom = nil
+            sideRoomGeneration += 1
+            lastMeasuredLeading.removeAll()
             updateStatusItemOverlap()
             readMenuSpace()
+            readSideRooms()
         }
         if windowHost == nil {
             windowHost = NotchWindowHost(content: AnyView(NotchView(service: self)), geometry: geometry, size: surfaceSize,

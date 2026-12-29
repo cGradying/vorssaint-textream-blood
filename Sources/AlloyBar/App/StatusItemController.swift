@@ -125,6 +125,27 @@ final class StatusItemController {
                       height: button.bounds.height)
     }
 
+    func visibleStatusItemFrames(on screen: CGRect, barHeight: CGFloat) -> [CGRect] {
+        let bar = CGRect(x: screen.minX, y: screen.maxY - barHeight, width: screen.width, height: barHeight)
+        let items = [statusItem, clipboardPreviewStatusItem].compactMap { $0 } + Array(metricStatusItems.values)
+        return items.compactMap { item -> CGRect? in
+            guard item.isVisible, let button = item.button else { return nil }
+            let axFrame = button.accessibilityFrame()
+            let reported = button.window?.convertToScreen(button.convert(button.bounds, to: nil))
+            let frame: CGRect
+            if StatusItemAnchorSupport.isTrustworthyStatusFrame(axFrame, screenFrames: [screen]) {
+                frame = axFrame
+            } else if let reported, StatusItemAnchorSupport.isTrustworthyStatusFrame(reported, screenFrames: [screen]) {
+                frame = reported
+            } else {
+                return nil
+            }
+            let visible = frame.intersection(bar)
+            guard !visible.isEmpty, visible.width < screen.width - 2 else { return nil }
+            return visible
+        }
+    }
+
     func containsStatusItem(at screenPoint: NSPoint) -> Bool {
         let items = [statusItem, clipboardPreviewStatusItem].compactMap { $0 } + Array(metricStatusItems.values)
         // A hidden item keeps its last frame, which another app's item may
