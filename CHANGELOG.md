@@ -6,11 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### AlloyBar — Personal Non-Commercial Fork (`3.4.7-alloybar.9`, build `119`)
+### AlloyBar — Personal Non-Commercial Fork (`3.4.7-alloybar.12`, build `122`)
 Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signing, `AppInfo.selfUpdatesDisabled = true`) in compliance with `TRADEMARKS.md`. Intended for personal, non-commercial use only. **Originally based on Vorssaint `v3.4.7` (GPL-3.0-or-later)**, integrating Textream `v1.8.0` (MIT), Blood `v0.0.25` (MIT), and Rust `1.97.1`.
 
 ### Added
-- **The island keeps off menu bar icons:** the room on each side of the camera is measured separately, and an activity strip whose half would lie over an icon or a menu moves to the side that has space for both halves.
+- **Tray for covered icons:** menu bar icons that sit under the island are mirrored in a small clickable tray to its left. It needs Accessibility access.
 - **CPU and GPU pills update every second** from a small sampler of their own in Rust. Everything else keeps the chosen interval.
 
 ### Changed & Fixed

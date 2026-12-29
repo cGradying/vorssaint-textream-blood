@@ -1433,6 +1433,7 @@ final class NotchService: ObservableObject {
         sectionScroll = NotchSectionScroll()
         stopMenuSpaceMonitoring()
         stopHostedStatusMonitoring()
+        NotchMenuBarOverflowService.shared.stop()
         menuSpaceRoom = nil
         geometry.compactSideRoom = nil
         hoverWork?.cancel(); hoverWork = nil
@@ -3888,6 +3889,7 @@ final class NotchService: ObservableObject {
     /// Modern macOS hosts status items behind one menu-bar window. Sampling
     /// just that AX host also gives every passive copy its display's slots.
     private func syncHostedStatusMonitoring() {
+        syncOverflowTray()
         guard #available(macOS 27, *), running, !suspended, AXIsProcessTrusted(), compactActivity == nil,
               (restingMenuSpaceFrame != nil && !hiddenInFullscreen && !hiddenUntilHover && displayHasMenuBar)
                 || showsOnAllDisplays && !NotchSupport.hidesUntilHover() else {
@@ -3909,6 +3911,22 @@ final class NotchService: ObservableObject {
         hostedStatusTimer = timer
         RunLoop.main.add(timer, forMode: .common)
         readHostedStatusItems()
+    }
+
+    private func syncOverflowTray() {
+        let active = running && !suspended && !hiddenInFullscreen && !hiddenUntilHover
+            && displayHasMenuBar && !geometry.floats && !expanded && !peeking
+            && !dragPlaceholder && captureControls == nil && !showsCompactActivityPicker
+        var presented = geometry
+        presented.surfaceShift = surfaceShift
+        let islandFrame = presented.frame(for: surfaceSize)
+        NotchMenuBarOverflowService.shared.update(.init(
+            active: active,
+            screen: geometry.screen,
+            barHeight: geometry.menuBarHeight,
+            islandFrame: islandFrame,
+            physicalCamera: geometry.physicalCamera,
+            showsInCaptures: NotchSupport.showsInCaptures()))
     }
 
     private func stopHostedStatusMonitoring() {

@@ -1323,6 +1323,86 @@ enum NotchTests {
         }
     }
 
+    private static func overflowTrayContracts(_ suite: TestSuite) {
+        let screen = CGRect(x: 0, y: 0, width: 1920, height: 1243)
+        let barHeight: CGFloat = 38
+        let barY = screen.maxY - barHeight
+        let camera = CGRect(x: 856, y: screen.maxY - 37.5, width: 208, height: 37.5)
+        let island = CGRect(x: 802, y: barY, width: 316, height: barHeight)
+        let ownPID: pid_t = 100
+        let menuOwnerPID: pid_t = 200
+        let fineTunePID: pid_t = 300
+        let antigravityPID: pid_t = 400
+        let wifiPID: pid_t = 500
+
+        let items = [
+            NotchOverflowStatusItem(id: "own:0", pid: ownPID, bundleIdentifier: "com.cgradying.alloybar",
+                                    appName: "AlloyBar", label: "CPU",
+                                    frame: CGRect(x: 1090, y: barY, width: 48, height: barHeight),
+                                    isFromExtrasBar: true),
+            NotchOverflowStatusItem(id: "hidden:0", pid: 600, bundleIdentifier: "com.example.ice",
+                                    appName: "Ice", label: "Hidden",
+                                    frame: CGRect(x: 0, y: barY, width: screen.width, height: barHeight),
+                                    isFromExtrasBar: true),
+            NotchOverflowStatusItem(id: "leftMenu:0", pid: menuOwnerPID, bundleIdentifier: "com.example.editor",
+                                    appName: "Editor", label: "File",
+                                    frame: CGRect(x: 80, y: barY, width: 36, height: barHeight),
+                                    isFromExtrasBar: false),
+            NotchOverflowStatusItem(id: "cam:0", pid: antigravityPID, bundleIdentifier: "com.google.antigravity",
+                                    appName: "Antigravity", label: "Antigravity",
+                                    frame: CGRect(x: 900, y: barY, width: 26, height: barHeight),
+                                    isFromExtrasBar: true),
+            NotchOverflowStatusItem(id: "host:dup", pid: fineTunePID, bundleIdentifier: nil,
+                                    appName: "Menu Bar Item", label: "Item",
+                                    frame: CGRect(x: 1098, y: barY, width: 24, height: barHeight),
+                                    isFromExtrasBar: false),
+            NotchOverflowStatusItem(id: "ext:ft", pid: fineTunePID, bundleIdentifier: "com.finetuneapp.FineTune",
+                                    appName: "FineTune", label: "FineTune",
+                                    frame: CGRect(x: 1099, y: barY, width: 24, height: barHeight),
+                                    isFromExtrasBar: true),
+            NotchOverflowStatusItem(id: "clear:0", pid: wifiPID, bundleIdentifier: "com.apple.controlcenter",
+                                    appName: "Control Center", label: "Wi-Fi",
+                                    frame: CGRect(x: 1150, y: barY, width: 26, height: barHeight),
+                                    isFromExtrasBar: true)
+        ]
+
+        let covered = NotchMenuBarOverflowLayout.coveredItems(
+            items, islandFrame: island, physicalCamera: camera,
+            screen: screen, barHeight: barHeight, ownPID: ownPID, menuBarOwnerPID: menuOwnerPID)
+        suite.expect(covered.map(\.id) == ["cam:0", "ext:ft"],
+                     "overflow tray keeps only covered/notch-hidden third-party items, deduped and sorted left-to-right")
+
+        // Tray frame sits cleanly right-aligned left of the island and respects active app menus.
+        let leftMenus = [CGRect(x: 0, y: barY, width: 420, height: barHeight)]
+        let placed = NotchMenuBarOverflowLayout.trayFrame(
+            itemCount: 3, screen: screen, barHeight: barHeight, islandFrame: island, menuItems: leftMenus)
+        suite.expect(placed != nil && placed?.visibleCount == 3
+                     && placed!.frame.maxX == island.minX - NotchMenuBarOverflowLayout.islandGap
+                     && placed!.frame.minX >= 420 + NotchMenuBarOverflowLayout.menuGap,
+                     "overflow tray positions cleanly left of the Dynamic Island without touching app menus")
+
+        // Tight gap truncates visible count rather than overlapping menus.
+        let tightMenus = [CGRect(x: 0, y: barY, width: island.minX - NotchMenuBarOverflowLayout.islandGap - 45, height: barHeight)]
+        let truncated = NotchMenuBarOverflowLayout.trayFrame(
+            itemCount: 5, screen: screen, barHeight: barHeight, islandFrame: island, menuItems: tightMenus)
+        suite.expect(truncated?.visibleCount == 1,
+                     "overflow tray truncates icon count when left menu-bar space is tight")
+
+        // Zero space returns nil so no icon ever overlaps app menus.
+        let blockedMenus = [CGRect(x: 0, y: barY, width: island.minX - 10, height: barHeight)]
+        suite.expect(NotchMenuBarOverflowLayout.trayFrame(
+            itemCount: 2, screen: screen, barHeight: barHeight, islandFrame: island, menuItems: blockedMenus) == nil,
+                     "overflow tray hides instead of overlapping left-side app menus")
+
+        // Symbol mapping covers system owners and returns nil for third-party apps.
+        suite.expect(NotchMenuBarOverflowLayout.systemSymbol(bundleID: "com.apple.controlcenter", label: "Wi-Fi") == "wifi"
+                     && NotchMenuBarOverflowLayout.systemSymbol(bundleID: "com.apple.controlcenter", label: "Sound") == "speaker.wave.2.fill"
+                     && NotchMenuBarOverflowLayout.systemSymbol(bundleID: "com.apple.controlcenter", label: "Bluetooth") == "bluetooth"
+                     && NotchMenuBarOverflowLayout.systemSymbol(bundleID: "com.apple.controlcenter", label: "Control Center") == "switch.2"
+                     && NotchMenuBarOverflowLayout.systemSymbol(bundleID: "com.finetuneapp.FineTune", label: "Sound") == nil,
+                     "overflow tray maps system items to SF Symbols and keeps third-party app icons")
+    }
+
     private static func menuSpaceReuseContracts(_ suite: TestSuite) {
         let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
         let previous = NotchGeometry(screen: screen, safeAreaTop: 0, cameraWidth: 0, menuBarHeight: 24, compactSideRoom: 0)
@@ -2172,6 +2252,7 @@ enum NotchTests {
         menuSpaceReuseContracts(suite)
         statusItemDiscoveryContracts(suite)
         menuSpaceOverlapContracts(suite)
+        overflowTrayContracts(suite)
         menuBarHeightContracts(suite)
         physicalStripContracts(suite)
         cameraFitContracts(suite)
