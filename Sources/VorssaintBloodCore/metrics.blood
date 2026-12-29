@@ -355,6 +355,32 @@ test "metric memory math, scaling, and vad" {
     let cell_src: [f64; 4] = [0.0f64, 0.5f64, 1.0f64, -1.0f64]
     assert arch_cpu_cells(cell_src, 4u64, mut cells) == 4u64
     assert cells[0u64] == 0u8 && cells[1u64] == 2u8 && cells[2u64] == 4u8 && cells[3u64] == 255u8
+
+
+    let g_zero: [u8; 10] = [9u8; 10]
+    assert metric_gpu_shader_tiles(0.0f64, 10u64, mut g_zero) == 10u64
+    let g_zero_sum = 0u64
+    let gi = 0u64
+    while gi < 10u64 { g_zero_sum += g_zero[gi].to_u64(); gi += 1u64 }
+    assert g_zero_sum == 0u64
+
+    let g_full: [u8; 10] = [0u8; 10]
+    assert metric_gpu_shader_tiles(1.0f64, 10u64, mut g_full) == 10u64
+    let g_full_sum = 0u64
+    gi = 0u64
+    while gi < 10u64 { g_full_sum += g_full[gi].to_u64(); gi += 1u64 }
+    assert g_full_sum == 40u64
+
+    let g_half: [u8; 10] = [0u8; 10]
+    assert metric_gpu_shader_tiles(0.5f64, 10u64, mut g_half) == 10u64
+    let g_half_sum = 0u64
+    gi = 0u64
+    while gi < 10u64 {
+        assert g_half[gi] <= 4u8
+        g_half_sum += g_half[gi].to_u64()
+        gi += 1u64
+    }
+    assert g_half_sum == 20u64
 }
 
 /// Distributes a discrete memory wafer across `[app, wired, compressed, cached]`
@@ -451,4 +477,55 @@ pub fn arch_cpu_cells(usage: [f64], rows: u64, mut out_cells: [u8]) -> u64 {
         i += 1u64;
     }
     count
+}
+
+/// Distributes GPU utilization across `core_count` SIMD shader tiles (`0...4`
+/// sub-pixels each) in staggered parallel warp tiers so active GPU cores form
+/// a realistic compute-tile pattern rather than a flat linear bar.
+@export("vcore_metric_gpu_shader_tiles")
+pub fn metric_gpu_shader_tiles(fraction: f64, core_count: u64, mut out_levels: [u8]) -> u64 {
+    let cap = out_levels.len();
+    let n = if core_count < cap { core_count } else { cap };
+    if n > 32u64 { n = 32u64; }
+    if n == 0u64 { return 0u64 }
+
+    let clamped = if fraction < 0.0f64 { 0.0f64 } else if fraction > 1.0f64 { 1.0f64 } else { fraction };
+    let max_units = n * 4u64;
+    let total_units = (clamped * max_units.to_f64()).round().to_u64();
+    if clamped >= 0.02f64 && total_units == 0u64 { total_units = 1u64; }
+    if total_units > max_units { total_units = max_units; }
+
+    let i = 0u64;
+    while i < n {
+        out_levels[i] = 0u8;
+        i += 1u64;
+    }
+
+    let rem = total_units;
+    let tier = 0u64;
+    while tier < 4u64 && rem > 0u64 {
+        let step = 0u64;
+        while step < n && rem > 0u64 {
+            let idx = (step * 3u64 + tier * 2u64) % n;
+            // When n shares factor 3 (e.g. 9, 12, 18), fall back to linear probe for uniqueness.
+            if out_levels[idx].to_u64() > tier {
+                let scan = 0u64;
+                while scan < n {
+                    let cand = (idx + scan) % n;
+                    if out_levels[cand].to_u64() <= tier {
+                        idx = cand;
+                        break;
+                    }
+                    scan += 1u64;
+                }
+            }
+            if out_levels[idx].to_u64() == tier {
+                out_levels[idx] = (tier + 1u64).to_u8();
+                rem -= 1u64;
+            }
+            step += 1u64;
+        }
+        tier += 1u64;
+    }
+    n
 }

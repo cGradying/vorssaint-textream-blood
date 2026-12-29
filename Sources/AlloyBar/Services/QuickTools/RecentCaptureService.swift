@@ -37,6 +37,7 @@ final class RecentCaptureService: ObservableObject {
 
     private init() {
         thumbnailCache.countLimit = ScreenshotSupport.recentCaptureLimit
+        thumbnailCache.totalCostLimit = 12 * 1024 * 1024
         hotkey.onPress = { [weak self] in self?.showHistoryWindow() }
         reload()
     }
@@ -365,12 +366,17 @@ final class RecentCaptureService: ObservableObject {
         }
     }
 
+    func clearThumbnailCache() {
+        thumbnailCache.removeAllObjects()
+    }
+
     func thumbnail(for entry: RecentCaptureEntry) -> NSImage? {
         guard let name = entry.thumbnailName, Self.isSafeName(name), let root else { return nil }
         let key = name as NSString
         if let cached = thumbnailCache.object(forKey: key) { return cached }
         guard let image = NSImage(contentsOf: root.appendingPathComponent(name)) else { return nil }
-        thumbnailCache.setObject(image, forKey: key)
+        let cost = max(1, Int(image.size.width * image.size.height) * 16)
+        thumbnailCache.setObject(image, forKey: key, cost: cost)
         return image
     }
 

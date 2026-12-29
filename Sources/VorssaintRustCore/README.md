@@ -2,7 +2,7 @@
 
 Zero-dependency Rust (`std`-only) static library (`libvorssaint_rust_core.a`, `vrs_*` C ABI) complementing `Sources/VorssaintBloodCore/` for Vorssaint's pure-logic subsystems.
 
-## Modules (10 modules, 38 `vrs_*` exports, `2,411` LOC)
+## Modules (14 modules, 59 `vrs_*` exports, `5,404` LOC)
 
 - `recorder_motion.rs` — smoothstep/smootherstep, overlay opacity, zero-phase `filtfilt`, resampling, click anchoring, shake detection *(also called directly from Blood `recorder_timeline.blood` via `extern service RustMotion`)*
 - `keyboard_debounce.rs` — per-key bounce gate with stale-clock sanitization
@@ -15,6 +15,7 @@ Zero-dependency Rust (`std`-only) static library (`libvorssaint_rust_core.a`, `v
 - `peripheral_battery.rs` — ASCII percent parsing, device kind classification (text + HID usages), Bluetooth refresh throttle
 - `scroll_media.rs` — video/GIF target-size plans, GIF start FPS, discrete/linear scroll tick normalization, spring solver benchmark kernel
 - `strip_raster.rs` — paints the menu bar pills planned by Blood's `vcore_strip_plan` into a premultiplied BGRA surface
+- `window_probe.rs` — whether Mission Control or a like overview is up, describing only the windows that can tell
 
 ## Build
 

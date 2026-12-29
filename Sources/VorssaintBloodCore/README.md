@@ -4,8 +4,8 @@ Pure-logic hot-path kernels written in [Blood `v0.0.25`](https://github.com/anom
 
 ## Architecture
 
-- **21 logic modules + `package.blood`** (`5,842` LOC)
-- **83 `@export("vcore_*")` C-ABI entry points** (`88` `T _vcore_*` symbols including 5 runtime hooks)
+- **21 logic modules + `package.blood`** (`5,958` LOC)
+- **84 `@export("vcore_*")` C-ABI entry points** (`89` `T _vcore_*` symbols including 5 runtime hooks)
 - **Hybrid Blood ↔ Rust cross-language FFI**: `recorder_timeline.blood` declares `extern service RustMotion` and directly invokes Rust's `_vrs_motion_resample_points`, `_vrs_motion_filtfilt`, and `_vrs_motion_anchor_batch` inside `vcore_motion_solve_timeline` (resolved at final link time against `libvorssaint_rust_core.a`).
 - **31+ Swift integration sites** — every call site checks `vcore_last_trap_code() == 0` and falls back to the original Swift implementation on traps, non-ASCII text, multi-scalar graphemes (e.g. ZWJ emoji, NFD combining sequences), buffer truncation, or edge-case Unicode ordering.
 - **No external dependencies or dynamic runtime** — built statically with `--release --emit staticlib --opt 3 --rt-prefix vcore`.

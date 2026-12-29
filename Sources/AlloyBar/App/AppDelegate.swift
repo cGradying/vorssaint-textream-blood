@@ -78,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var whatsNewIsReview = false
     private var updateWindowsKeepingAppRegular = Set<ObjectIdentifier>()
     private var settingsFloatsForWhatsNew = false
+    private var memoryPressureMonitor: MemoryPressureMonitor?
 
     // MARK: - Lifecycle
 
@@ -111,6 +112,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
         DispatchQueue.global(qos: .utility).async {
             RecorderGIFWorkspace.sweep()
+        }
+
+        memoryPressureMonitor = MemoryPressureMonitor { _ in
+            DispatchQueue.main.async {
+                MenuBarRenderer.clearBlockImageCache()
+                WallpaperThumbnailCache.clear()
+                ResponsibleProcess.clearIconCache()
+                RecentCaptureService.shared.clearThumbnailCache()
+                BackdropPickerAssets.thumbnailCache.removeAllObjects()
+            }
         }
 
         // Shape a clean install before any feature can create a listener,

@@ -65,6 +65,7 @@ extern uint64_t vcore_metric_arch_cpu_cells(const double *usage_ptr, size_t usag
 extern uint8_t vcore_metric_cpu_core_summary(const double *usage_ptr, size_t usage_len, const uint8_t *cluster_ids_ptr, size_t cluster_ids_len, double *out_stats_ptr, size_t out_stats_len);
 extern double vcore_metric_cpu_delta(uint64_t prev_busy, uint64_t prev_total, uint64_t cur_busy, uint64_t cur_total);
 extern uint8_t vcore_metric_disk_blocks(uint64_t used_bytes, uint64_t purgeable_bytes, uint64_t total_bytes, uint64_t slots, uint64_t *out_pair_ptr, size_t out_pair_len);
+extern uint64_t vcore_metric_gpu_shader_tiles(double fraction, uint64_t core_count, uint8_t *out_levels_ptr, size_t out_levels_len);
 extern void vcore_metric_memory_bundle(uint64_t total_bytes, uint64_t page_size, uint64_t wired_pages, uint64_t purgeable_pages, uint64_t compressor_pages, uint64_t external_pages, uint64_t internal_pages, uint64_t tag_storage_pages, uint64_t *out_quad_ptr, size_t out_quad_len);
 extern uint8_t vcore_metric_memory_segments(uint64_t app_bytes, uint64_t wired_bytes, uint64_t compressed_bytes, uint64_t cached_bytes, uint64_t total_bytes, uint64_t slots, uint64_t *out_counts_ptr, size_t out_counts_len);
 extern uint64_t vcore_metric_memory_used(uint64_t total_bytes, uint64_t app_bytes, uint64_t page_size, uint64_t wired_pages, uint64_t compressor_pages, uint64_t tag_storage_pages);

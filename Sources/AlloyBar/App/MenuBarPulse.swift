@@ -13,6 +13,8 @@ final class MenuBarPulse {
         var cpu: Double?
         var cores: [Double?] = []
         var gpu: Double?
+        /// The last eight graphics loads, this one included.
+        var gpuHistory: [Double] = []
     }
 
     static let interval: TimeInterval = 1
@@ -34,6 +36,7 @@ final class MenuBarPulse {
         var merged = snapshot
         merged.cpuUsage = beat.cpu ?? snapshot.cpuUsage
         merged.gpuUsage = beat.gpu ?? snapshot.gpuUsage
+        if !beat.gpuHistory.isEmpty { merged.gpuMenuBarHistory = beat.gpuHistory }
         if beat.cpu != nil { merged.cpuCoreUsage = beat.cores }
         return merged
     }

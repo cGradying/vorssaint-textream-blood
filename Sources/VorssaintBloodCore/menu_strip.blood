@@ -10,7 +10,7 @@
 
 namespace vorssaint_core
 
-const KIND_TILES: u8 = 0u8
+const KIND_WATERFALL: u8 = 0u8
 const KIND_CORES: u8 = 1u8
 const KIND_BATTERY: u8 = 2u8
 const KIND_BANKS: u8 = 3u8
@@ -25,6 +25,9 @@ const INK_WHITE: u64 = 3u64
 const INK_BLACK: u64 = 4u64
 const INK_PILL: u64 = 5u64
 const INK_DOT: u64 = 6u64
+const INK_BLUE: u64 = 7u64
+const INK_AMBER: u64 = 8u64
+const INK_PINK: u64 = 9u64
 
 const MASK_LABEL: f64 = 0.0f64
 const MASK_VALUE: f64 = 1.0f64
@@ -82,10 +85,17 @@ priv fn strip_lit(fraction: f64, cells: f64) -> u64 {
     (fraction * cells).round().to_u64()
 }
 
+/// The `index`th value, or 0 past the end.
+priv fn strip_at(values: [f64], index: u64) -> f64 {
+    if index < values.len() { values[index] } else { 0.0f64 }
+}
+
 /// Lays one pill out and returns how many shapes were written. `values` holds
-/// the reading (`0...1`, negative when missing), followed by the per-core loads
-/// for `KIND_CORES` (negative when missing), `split` of them in the first
-/// cluster. `text` is `[label width, value width, width of "100%"]`.
+/// the reading (`0...1`, negative when missing), followed by what its meter
+/// shows: the per-core loads, `split` of them in the first cluster; the last
+/// eight loads; the cells of app, wired, compressed and cached memory; or the
+/// used and purgeable cells and whether the disk reads and writes. A missing
+/// load is negative. `text` is `[label width, value width, width of "100%"]`.
 /// `out_width` receives the pill's width in points.
 @export("vcore_strip_plan")
 pub fn strip_plan(
@@ -113,11 +123,16 @@ pub fn strip_plan(
     let body_w = if large { 20.0f64 } else { 18.0f64 }
     let dot_w = if (flags & FLAG_DOT) != 0u64 { 6.5f64 } else { 0.0f64 }
 
-    let meter_w = 15.0f64
+    // Memory and disk share a matrix of eight by two cells.
+    let cell = if large { 2.6f64 } else { 2.2f64 }
+    let matrix_w = 8.0f64 * cell + 7.0f64
+    let meter_w = 8.0f64 * box + 7.0f64
     if kind == KIND_CORES && cores > 0u64 {
         meter_w = cores.to_f64() * box + (cores - 1u64).to_f64() + cluster_gap
+    } else if kind == KIND_BANKS {
+        meter_w = matrix_w
     } else if kind == KIND_SECTORS {
-        meter_w = 20.0f64
+        meter_w = matrix_w + 4.0f64 + cell
     }
     let inner = if kind == KIND_BATTERY { body_w + 1.6f64 } else { text[0u64] + GAP + dot_w + meter_w }
     let width = (PAD * 2.0f64 + inner + GAP + text[2u64]).ceil()
@@ -187,47 +202,71 @@ pub fn strip_plan(
                 c += 1u64
             }
             x = start + meter_w + GAP
-        } else if kind == KIND_BANKS {
-            let y = strip_snap((height - 9.0f64) / 2.0f64)
+        } else if kind == KIND_BANKS || kind == KIND_SECTORS {
+            let y = strip_snap((height - (2.0f64 * cell + 1.0f64)) / 2.0f64)
             let start = strip_snap(x)
-            let lit = strip_lit(total, 8.0f64)
+            // Where each kind of cell ends, in cells from the bottom left.
+            let first = strip_at(values, 1u64)
+            let second = first + strip_at(values, 2u64)
+            if second <= 0.0f64 && (kind == KIND_SECTORS || values.len() < 5u64) {
+                first = strip_lit(total, 16.0f64).to_f64()
+                second = first
+            }
+            let third = if kind == KIND_BANKS { second + strip_at(values, 3u64) } else { second }
+            let fourth = if kind == KIND_BANKS { third + strip_at(values, 4u64) } else { second }
             let i = 0u64
-            while i < 8u64 {
-                let on = i < lit
-                let upper = i % 2u64
-                n = fill_put(mut out, n, start + (i / 2u64).to_f64() * 4.0f64, y + upper.to_f64() * 5.0f64, 3.0f64, 4.0f64, 0.55f64,
-                             if on { ink } else { INK_WHITE },
-                             if !on { 0.12f64 } else if upper == 1u64 { 1.0f64 } else { 0.8f64 })
+            while i < 16u64 {
+                let slot = i.to_f64()
+                let cell_ink = INK_WHITE
+                let alpha = 0.11f64
+                if slot < first {
+                    cell_ink = if kind == KIND_BANKS { INK_NORMAL } else { ink }
+                    alpha = 1.0f64
+                } else if slot < second {
+                    cell_ink = if kind == KIND_BANKS { INK_BLUE } else { INK_AMBER }
+                    alpha = if kind == KIND_BANKS { 0.95f64 } else { 0.92f64 }
+                } else if slot < third {
+                    cell_ink = INK_NORMAL + 1u64
+                    alpha = 1.0f64
+                } else if slot < fourth {
+                    cell_ink = INK_NORMAL + 2u64
+                    alpha = 1.0f64
+                }
+                n = fill_put(mut out, n, start + (i / 2u64).to_f64() * (cell + 1.0f64), y + (i % 2u64).to_f64() * (cell + 1.0f64),
+                             cell, cell, 0.45f64, cell_ink, alpha)
                 i += 1u64
+            }
+            if kind == KIND_SECTORS {
+                // A divider, then a light for writing below one for reading.
+                let light = start + matrix_w + 4.0f64
+                n = fill_put(mut out, n, strip_snap(start + matrix_w + 1.75f64), y + 0.25f64, 0.5f64, 2.0f64 * cell + 0.5f64, 0.0f64, INK_WHITE, 0.24f64)
+                let writes = strip_at(values, 4u64) > 0.0f64
+                let reads = strip_at(values, 3u64) > 0.0f64
+                n = fill_put(mut out, n, light, y, cell, cell, 0.45f64, if writes { INK_PINK } else { INK_WHITE }, if writes { 1.0f64 } else { 0.14f64 })
+                n = fill_put(mut out, n, light, y + cell + 1.0f64, cell, cell, 0.45f64, if reads { INK_BLUE } else { INK_WHITE }, if reads { 1.0f64 } else { 0.14f64 })
             }
             x = start + meter_w + GAP
-        } else if kind == KIND_SECTORS {
-            let y = strip_snap((height - 8.8f64) / 2.0f64)
-            let lit = strip_lit(total, 6.0f64)
-            n = fill_put(mut out, n, strip_snap(x), y, meter_w, 1.2f64, 0.0f64, INK_WHITE, 0.18f64)
-            if lit > 0u64 {
-                n = fill_put(mut out, n, strip_snap(x), y, meter_w * lit.to_f64() / 6.0f64, 1.2f64, 0.0f64, ink, 0.55f64)
-            }
-            let cell_y = strip_snap(y + 2.6f64)
-            let i = 0u64
-            while i < 6u64 {
-                let on = i < lit
-                n = fill_put(mut out, n, strip_snap(x + i.to_f64() * 3.5f64), cell_y, 2.5f64, 6.2f64, 0.4f64,
-                             if on { ink } else { INK_WHITE }, if on { 1.0f64 } else { 0.12f64 })
-                i += 1u64
-            }
-            x += meter_w + GAP
         } else {
-            let y = strip_snap((height - 7.0f64) / 2.0f64)
-            let lit = strip_lit(total, 8.0f64)
-            let i = 0u64
-            while i < 8u64 {
-                let on = i < lit
-                n = fill_put(mut out, n, strip_snap(x + (i % 4u64).to_f64() * 4.0f64), strip_snap(y + (i / 4u64).to_f64() * 4.0f64), 3.0f64, 3.0f64, 0.45f64,
-                             if on { ink } else { INK_WHITE }, if on { 1.0f64 } else { 0.12f64 })
-                i += 1u64
+            // The last eight loads, newest on the right and brightest.
+            let y = strip_snap((height - (4.0f64 * box + 3.0f64)) / 2.0f64)
+            let start = strip_snap(x)
+            let c = 0u64
+            while c < 8u64 {
+                let lit = if c + 1u64 < values.len() { arch_cell(values[c + 1u64], CORE_ROWS) } else { 0u64 }
+                if lit == 255u64 { lit = 0u64 }
+                let load_ink = INK_NORMAL + strip_level(lit.to_f64() / 4.0f64, medium, high)
+                let recency = 0.48f64 + 0.52f64 * c.to_f64() / 7.0f64
+                let row = 0u64
+                while row < CORE_ROWS {
+                    let on = lit > row
+                    n = fill_put(mut out, n, start + c.to_f64() * (box + 1.0f64), y + row.to_f64() * (box + 1.0f64), box, box, 0.4f64,
+                                 if on { load_ink } else { INK_WHITE },
+                                 if on { recency * (0.76f64 + 0.06f64 * (row + 1u64).to_f64()) } else { 0.10f64 })
+                    row += 1u64
+                }
+                c += 1u64
             }
-            x += meter_w + GAP
+            x = start + meter_w + GAP
         }
     }
 
@@ -269,14 +308,14 @@ test "strip pills keep their width as a reading changes or goes missing" {
     let width: [f64; 1] = [0.0f64; 1]
     let text: [f64; 3] = [13.4f64, 10.4f64, 20.9f64]
     let values: [f64; 1] = [0.05f64]
-    assert strip_plan(0u8, values, 0u64, 0u64, 70.0f64, 90.0f64, text, mut out, mut width) == 12u64
+    assert strip_plan(0u8, values, 0u64, 0u64, 70.0f64, 90.0f64, text, mut out, mut width) == 36u64
     let first = width[0u64]
     values[0u64] = -1.0f64
     text[1u64] = 10.0f64
-    assert strip_plan(0u8, values, 0u64, 0u64, 70.0f64, 90.0f64, text, mut out, mut width) == 12u64
+    assert strip_plan(0u8, values, 0u64, 0u64, 70.0f64, 90.0f64, text, mut out, mut width) == 36u64
     assert width[0u64] == first && out[18u64] == 0.18f64
     values[0u64] = 0.95f64
-    assert strip_plan(0u8, values, 0u64, 0u64, 70.0f64, 90.0f64, text, mut out, mut width) == 12u64
+    assert strip_plan(0u8, values, 0u64, 0u64, 70.0f64, 90.0f64, text, mut out, mut width) == 36u64
     // The hairline takes the critical colour.
     assert out[17u64] == 2.0f64 && out[18u64] == 0.72f64
 }

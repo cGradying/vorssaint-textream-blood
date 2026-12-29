@@ -7,7 +7,7 @@ import IOSurface
 /// The menu bar pills, through the same Blood layout and Rust painter the app
 /// links.
 enum MenuBarStripTests {
-    private static func reading(_ fraction: Double?, _ meter: MenuBarStrip.Meter = .tiles,
+    private static func reading(_ fraction: Double?, _ meter: MenuBarStrip.Meter = .waterfall,
                                 label: String = "TST", isLarge: Bool = false) -> MenuBarStrip.Reading {
         MenuBarStrip.Reading(label: label, meter: meter, fraction: fraction, isLarge: isLarge,
                              colors: [0x00FF00, 0x0000FF, 0xFF0000], mediumPercent: 70, highPercent: 90)
@@ -42,11 +42,17 @@ enum MenuBarStripTests {
     }
 
     static func run(_ suite: TestSuite) {
-        for meter in [MenuBarStrip.Meter.tiles, .cores, .battery, .banks, .sectors] {
+        for meter in [MenuBarStrip.Meter.waterfall, .cores, .battery, .banks, .sectors] {
             for isLarge in [false, true] {
                 func lit(_ load: Double) -> Int {
                     var next = reading(load, meter, label: "\(meter)", isLarge: isLarge)
-                    if meter == .cores { next.cores = Array(repeating: load, count: 24) }
+                    switch meter {
+                    case .waterfall: next.detail = Array(repeating: load, count: 8)
+                    case .cores: next.detail = Array(repeating: load, count: 24)
+                    case .banks: next.detail = [(load * 16).rounded(), 1, 1, 1]
+                    case .sectors: next.detail = [(load * 16).rounded(), 1, 1, 0]
+                    case .battery: break
+                    }
                     return count(MenuBarStrip.pill(for: next)?.resting, channel: 1)
                 }
                 let low = lit(0.11)

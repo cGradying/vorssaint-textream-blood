@@ -599,4 +599,21 @@ struct MetricHistory {
     func publishedValues(whileVisible visible: Bool) -> [Double] {
         visible ? values : []
     }
+
+    /// Returns up to the newest `limit` samples oldest-to-newest in O(limit)
+    /// without allocating or copying the full ring buffer.
+    func recent(_ limit: Int) -> [Double] {
+        let n = min(max(0, limit), count)
+        guard n > 0 else { return [] }
+        if count < capacity {
+            return Array(storage[(count - n)..<count])
+        }
+        var out = [Double]()
+        out.reserveCapacity(n)
+        let start = (head + capacity - n) % capacity
+        for offset in 0..<n {
+            out.append(storage[(start + offset) % capacity])
+        }
+        return out
+    }
 }

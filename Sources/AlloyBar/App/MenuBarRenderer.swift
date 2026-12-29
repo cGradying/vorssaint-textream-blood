@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Vorssaint
 
 import AppKit
+import VorssaintBloodCore
 
 /// A live reading the user can pin next to the menu bar icon.
 enum MenuBarMetric: String, CaseIterable, Identifiable {
@@ -201,6 +202,8 @@ enum MenuBarSegment {
                      pressure: MemoryPressure?, warning: BatteryWarning = .none)
     case usageBarBlock(label: String, fraction: Double?, style: MenuBarBlockStyle, pressure: MemoryPressure?)
     case archBlock(label: String, fraction: Double?, coreUsage: [Double?] = [], superCount: Int = 0,
+                   gpuHistory: [Double] = [], memSegments: [Int] = [],
+                   diskUsed: Int = 0, diskPurge: Int = 0, diskReading: Bool = false, diskWriting: Bool = false,
                    style: MenuBarBlockStyle, pressure: MemoryPressure?)
     case archBatteryBlock(percent: Int, isCharging: Bool, externalConnected: Bool,
                           warning: BatteryWarning = .none, style: MenuBarBlockStyle)
@@ -241,6 +244,11 @@ enum MenuBarRenderer {
         cache.totalCostLimit = 8 * 1024 * 1024
         return cache
     }()
+
+    /// Clears cached status-bar block bitmaps under system memory pressure.
+    static func clearBlockImageCache() {
+        blockImageCache.removeAllObjects()
+    }
 
     /// Estimated bitmap bytes of a rendered block at 2x backing scale.
     private static func blockImageCost(_ image: NSImage) -> Int {
@@ -456,8 +464,10 @@ enum MenuBarRenderer {
                 }
                 if let usage = snapshot.gpuUsage {
                     if usesArch {
+                        let history = snapshot.gpuMenuBarHistory.isEmpty ? [usage] : snapshot.gpuMenuBarHistory
                         groups.append([.archBlock(label: "GPU",
                                                   fraction: usage,
+                                                  gpuHistory: history,
                                                   style: style,
                                                   pressure: nil)])
                     } else if usesBars {
@@ -477,9 +487,27 @@ enum MenuBarRenderer {
                 let memoryStyle = MemoryMenuBarStyle.current
                 let memoryValue = MonitorMemoryMetric.current.value(in: snapshot)
                 if usesArch {
+                    var segs: [Int] = []
+                    if let total = snapshot.memoryTotal, total > 0 {
+                        var counts: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
+                        let ok = withUnsafeMutableBytes(of: &counts) { raw -> UInt8 in
+                            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt64.self) else { return 0 }
+                            return vcore_metric_memory_segments(
+                                snapshot.memoryAppUsed ?? 0,
+                                snapshot.memoryWired ?? 0,
+                                snapshot.memoryCompressed ?? 0,
+                                snapshot.memoryCached ?? 0,
+                                total, 16, ptr, 4
+                            )
+                        }
+                        if ok == 1 {
+                            segs = [Int(counts.0), Int(counts.1), Int(counts.2), Int(counts.3)]
+                        }
+                    }
                     groups.append([.archBlock(label: "RAM",
                                               fraction: MenuBarUsageBarSupport.memoryFraction(used: memoryValue,
                                                                                               total: snapshot.memoryTotal),
+                                              memSegments: segs,
                                               style: style,
                                               pressure: memoryStyle.showsDot ? snapshot.memoryPressure : nil)])
                 } else if usesBars {
@@ -508,8 +536,19 @@ enum MenuBarRenderer {
                 if let disk = primaryDisk(from: snapshot.disk) {
                     let diskStyle = DiskMenuBarStyle.current
                     if usesArch && diskStyle.showsPercentage {
+                        var pair: (UInt64, UInt64) = (0, 0)
+                        let ok = withUnsafeMutableBytes(of: &pair) { raw -> UInt8 in
+                            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt64.self) else { return 0 }
+                            return vcore_metric_disk_blocks(disk.usedBytes, disk.purgeableBytes ?? 0,
+                                                            disk.totalBytes, 16, ptr, 2)
+                        }
+                        let activity = diskActivity(from: snapshot.disk)
                         groups.append([.archBlock(label: "DSK",
                                                   fraction: disk.usedFraction,
+                                                  diskUsed: ok == 1 ? Int(pair.0) : 0,
+                                                  diskPurge: ok == 1 ? Int(pair.1) : 0,
+                                                  diskReading: (activity?.read ?? 0) > 4096,
+                                                  diskWriting: (activity?.write ?? 0) > 4096,
                                                   style: style,
                                                   pressure: nil)])
                     } else if usesBars && diskStyle.showsPercentage {
@@ -782,11 +821,17 @@ enum MenuBarRenderer {
                                                       fraction: fraction,
                                                       style: style,
                                                       pressure: pressure))
-            case let .archBlock(label, fraction, coreUsage, superCount, style, pressure):
+            case let .archBlock(label, fraction, coreUsage, superCount, gpuHistory, memSegments, diskUsed, diskPurge, diskReading, diskWriting, style, pressure):
                 result.append(archBlockAttachment(label: label,
                                                   fraction: fraction,
                                                   coreUsage: coreUsage,
                                                   superCount: superCount,
+                                                  gpuHistory: gpuHistory,
+                                                  memSegments: memSegments,
+                                                  diskUsed: diskUsed,
+                                                  diskPurge: diskPurge,
+                                                  diskReading: diskReading,
+                                                  diskWriting: diskWriting,
                                                   style: style,
                                                   pressure: pressure))
             case let .archBatteryBlock(percent, isCharging, externalConnected, warning, style):
@@ -990,15 +1035,29 @@ enum MenuBarRenderer {
                                             fraction: Double?,
                                             coreUsage: [Double?],
                                             superCount: Int,
+                                            gpuHistory: [Double],
+                                            memSegments: [Int],
+                                            diskUsed: Int,
+                                            diskPurge: Int,
+                                            diskReading: Bool,
+                                            diskWriting: Bool,
                                             style: MenuBarBlockStyle,
                                             pressure: MemoryPressure?) -> NSAttributedString {
         let hasCores = label == "CPU" && coreUsage.count >= 2 && coreUsage.contains { $0 != nil }
-        let meter: MenuBarStrip.Meter = hasCores ? .cores : label == "RAM" ? .banks : label == "DSK" ? .sectors : .tiles
+        let meter: MenuBarStrip.Meter = hasCores ? .cores : label == "RAM" ? .banks : label == "DSK" ? .sectors : .waterfall
         var reading = archReading(label: label, meter: meter,
                                   fraction: fraction.map(MenuBarUsageBarSupport.clampedFraction), style: style)
-        if hasCores {
-            reading.cores = coreUsage
+        switch meter {
+        case .cores:
+            reading.detail = coreUsage
             reading.firstCluster = superCount
+        case .banks:
+            reading.detail = memSegments.map(Double.init)
+        case .sectors:
+            reading.detail = [Double(diskUsed), Double(diskPurge), diskReading ? 1 : 0, diskWriting ? 1 : 0]
+        case .waterfall, .battery:
+            let samples = gpuHistory.isEmpty ? [reading.fraction] : gpuHistory.suffix(8).map(MenuBarUsageBarSupport.clampedFraction)
+            reading.detail = Array(repeating: nil, count: 8 - samples.count) + samples
         }
         reading.dot = pressure.map { archColor(nsColor(for: $0)) }
         return archAttachment(reading)

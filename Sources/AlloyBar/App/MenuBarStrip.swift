@@ -16,7 +16,7 @@ import VorssaintRustCore
 enum MenuBarStrip {
     /// The raw values are the kinds of `menu_strip.blood`.
     enum Meter: UInt8 {
-        case tiles, cores, battery, banks, sectors
+        case waterfall, cores, battery, banks, sectors
     }
 
     struct Reading: Equatable {
@@ -24,8 +24,11 @@ enum MenuBarStrip {
         var label: String
         var meter: Meter
         var fraction: Double?
-        /// Load of each core, `firstCluster` of them in the first cluster.
-        var cores: [Double?] = []
+        /// What the meter shows beyond the reading: the load of each core,
+        /// `firstCluster` of them in the first cluster; the last eight loads;
+        /// the cells of app, wired, compressed and cached memory; or the used
+        /// and purgeable cells and whether the disk is reading and writing.
+        var detail: [Double?] = []
         var firstCluster = 0
         var isLarge: Bool
         /// `0xRRGGBB` for the normal, elevated and critical levels.
@@ -140,7 +143,7 @@ enum MenuBarStrip {
         private func paint(into pixels: UnsafeMutableRawPointer, stride: Int) -> Bool {
             let masks = MenuBarStrip.masks(for: reading)
             // In the order of the inks in `menu_strip.blood`.
-            let palette = (reading.colors + [0xFFFFFF, 0, 0x0E1316, reading.dot ?? 0]).flatMap {
+            let palette = (reading.colors + [0xFFFFFF, 0, 0x0E1316, reading.dot ?? 0, 0x38BDF7, 0xFFB340, 0xF472B6]).flatMap {
                 [UInt8($0 >> 16 & 255), UInt8($0 >> 8 & 255), UInt8($0 & 255)]
             }
             return vrs_strip_raster(plan.shapes, plan.shapes.count, Double(scale), palette, palette.count,
@@ -166,7 +169,7 @@ enum MenuBarStrip {
     }
 
     private static func plan(_ reading: Reading) -> Plan? {
-        let values = [reading.fraction ?? -1] + reading.cores.map { $0 ?? -1 }
+        let values = [reading.fraction ?? -1] + reading.detail.map { $0 ?? -1 }
         let flags: UInt64 = (reading.isLarge ? 1 : 0) | (reading.dot == nil ? 0 : 2) | (reading.charging ? 4 : 0)
             | (reading.plugged ? 8 : 0) | (reading.warning ? 16 : 0)
         let text = [text(reading.label, isValue: false, isLarge: reading.isLarge).width,

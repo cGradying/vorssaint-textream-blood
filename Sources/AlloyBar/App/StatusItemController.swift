@@ -34,7 +34,10 @@ final class StatusItemController {
         guard let self else { return }
         // Opening the panel is not a load worth showing.
         let isHeld = ProcessInfo.processInfo.systemUptime < SystemMonitor.shared.suppressGPUReadsUntil
-        self.lastBeat = .init(cpu: beat.cpu, cores: beat.cores, gpu: isHeld ? self.lastBeat?.gpu : beat.gpu)
+        var beat = beat
+        beat.gpu = isHeld ? self.lastBeat?.gpu : beat.gpu
+        beat.gpuHistory = Array(((self.lastBeat?.gpuHistory ?? []) + (beat.gpu.map { [$0] } ?? [])).suffix(8))
+        self.lastBeat = beat
         self.refresh()
     }
     private var defaultsObserver: NSObjectProtocol?

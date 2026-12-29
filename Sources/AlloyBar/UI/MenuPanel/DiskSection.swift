@@ -223,7 +223,10 @@ struct DiskSection: View {
                         purgeableBytes: disk.purgeableBytes ?? 0,
                         totalBytes: disk.totalBytes,
                         readRate: disk.readBytesPerSec ?? 0,
-                        writeRate: disk.writeBytesPerSec ?? 0
+                        writeRate: disk.writeBytesPerSec ?? 0,
+                        diskName: disk.name,
+                        fileSystem: disk.fileSystem,
+                        healthPercent: disk.smart?.healthPercent
                     )
                     HStack(spacing: 6) {
                         Text("\(MetricFormat.percent(disk.usedFraction)) \(l10n.s.diskUsed)")
@@ -579,9 +582,10 @@ private struct DiskSelectorEjectButton: View {
     }
 }
 
-/// Unique NVMe sector/block allocation map powered by Blood
-/// `vcore_metric_disk_blocks`, with active R/W LED pulse indicators.
-private struct DiskSectorMapCard: View {
+/// Data-functional 48-cell (`24×2`) storage allocation card matching
+/// `CPUCoreMatrix` and `MemoryWaferCard`'s obsidian pixel-box aesthetic.
+/// Powered by Blood `vcore_metric_disk_blocks` with live R/W throughput LEDs.
+struct DiskSectorMapCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
@@ -590,8 +594,13 @@ private struct DiskSectorMapCard: View {
     let totalBytes: UInt64
     let readRate: Double
     let writeRate: Double
+    var diskName: String? = nil
+    var fileSystem: String? = nil
+    var healthPercent: Int? = nil
 
-    private let slots = 24
+    private let cols = 24
+    private let rows = 2
+    private var slots: Int { cols * rows } // 48
 
     private var blocks: (used: Int, purgeable: Int) {
         var pair: (UInt64, UInt64) = (0, 0)
@@ -617,56 +626,106 @@ private struct DiskSectorMapCard: View {
         }
     }
 
+    private var healthColor: Color {
+        guard let h = healthPercent else { return .secondary }
+        if h >= 80 { return PanelMetricColor.green(for: colorScheme) }
+        if h >= 50 { return PanelMetricColor.yellow(for: colorScheme) }
+        return PanelMetricColor.red(for: colorScheme)
+    }
+
     var body: some View {
         let b = blocks
-        let purgeColor = PanelMetricColor.yellow(for: colorScheme).opacity(0.85)
+        let purgeColor = Color(red: 1.0, green: 0.70, blue: 0.25)
         let rActive = readRate > 4096
         let wActive = writeRate > 4096
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 1.8) {
-                ForEach(0..<slots, id: \.self) { idx in
-                    let isUsed = idx < b.used
-                    let isPurge = !isUsed && idx < b.used + b.purgeable
-                    RoundedRectangle(cornerRadius: 0.7, style: .continuous)
-                        .fill(isUsed ? activeColor : (isPurge ? purgeColor : Color.primary.opacity(0.08)))
-                        .frame(height: 11)
-                        .overlay {
-                            if isPurge {
-                                RoundedRectangle(cornerRadius: 0.7, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.5)
-                            }
+        let freeBytes = totalBytes > usedBytes ? totalBytes - usedBytes : 0
+        let label = (diskName?.isEmpty == false ? diskName : nil) ?? fileSystem ?? "STORAGE"
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Text(label.uppercased())
+                    .font(.system(size: 8.2, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.primary.opacity(0.88))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 4)
+                if let h = healthPercent {
+                    Text("\(h)% HEALTH")
+                        .font(.system(size: 7.4, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(healthColor)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(healthColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                }
+                Text("\(MetricFormat.diskBytes(freeBytes)) FREE")
+                    .font(.system(size: 7.6, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+            }
+
+            VStack(spacing: 2.0) {
+                ForEach(0..<rows, id: \.self) { row in
+                    HStack(spacing: 1.8) {
+                        ForEach(0..<cols, id: \.self) { col in
+                            let idx = col * rows + row
+                            let isUsed = idx < b.used
+                            let isPurge = !isUsed && idx < b.used + b.purgeable
+                            RoundedRectangle(cornerRadius: 0.9, style: .continuous)
+                                .fill(isUsed ? activeColor : (isPurge ? purgeColor : Color.primary.opacity(0.08)))
+                                .frame(height: 6.2)
                         }
+                    }
                 }
             }
-            .padding(3.5)
-            .background(Color.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.35 : 0.12), lineWidth: 0.65)
-            )
             .animation(reduceMotion ? nil : .interpolatingSpring(stiffness: 240, damping: 24),
                        value: "\(b.used)-\(b.purgeable)")
 
-            HStack(spacing: 6) {
-                Text("0%")
-                Spacer()
-                ioLed("R", active: rActive, color: activeColor)
-                ioLed("W", active: wActive, color: PanelMetricColor.pink(for: colorScheme))
-                Spacer()
-                Text("100%")
+            HStack(spacing: 8) {
+                legendChip("USED", color: activeColor, bytes: usedBytes > purgeableBytes ? usedBytes - purgeableBytes : 0)
+                if purgeableBytes >= 50_000_000 {
+                    legendChip("PRG", color: purgeColor, bytes: purgeableBytes)
+                }
+                Spacer(minLength: 4)
+                ioLed("R", rate: readRate, active: rActive, color: Color(red: 0.22, green: 0.74, blue: 0.97))
+                ioLed("W", rate: writeRate, active: wActive, color: Color(red: 0.957, green: 0.447, blue: 0.714))
             }
-            .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
-            .foregroundStyle(.tertiary)
+        }
+        .padding(8)
+        .background(Color.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.35 : 0.14), lineWidth: 0.75)
+        )
+    }
+
+    private func legendChip(_ tag: String, color: Color, bytes: UInt64) -> some View {
+        HStack(spacing: 3) {
+            RoundedRectangle(cornerRadius: 0.8, style: .continuous)
+                .fill(color)
+                .frame(width: 5, height: 5)
+            Text(tag)
+                .font(.system(size: 7.4, weight: .bold, design: .monospaced))
+                .foregroundStyle(.secondary)
+            Text(MetricFormat.diskBytes(bytes))
+                .font(.system(size: 7.6, weight: .medium, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(.tertiary)
         }
     }
 
-    private func ioLed(_ tag: String, active: Bool, color: Color) -> some View {
+    private func ioLed(_ tag: String, rate: Double, active: Bool, color: Color) -> some View {
         HStack(spacing: 2.5) {
             RoundedRectangle(cornerRadius: 0.7, style: .continuous)
                 .fill(active ? color : Color.primary.opacity(0.14))
                 .frame(width: 4.5, height: 4.5)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: active)
-            Text(tag)
+            Text(active ? "\(tag) \(MetricFormat.bytesPerSecCompact(rate))" : tag)
+                .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
                 .foregroundStyle(active ? color : .secondary)
         }
     }

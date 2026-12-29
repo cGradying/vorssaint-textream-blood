@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### AlloyBar — Personal Non-Commercial Fork (`3.4.7-alloybar.8`, build `118`)
+Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signing, `AppInfo.selfUpdatesDisabled = true`) in compliance with `TRADEMARKS.md`. Intended for personal, non-commercial use only. **Originally based on Vorssaint `v3.4.7` (GPL-3.0-or-later)**, integrating Textream `v1.8.0` (MIT), Blood `v0.0.25` (MIT), and Rust `1.97.1`.
+
+### Added
+- **Data-functional pixel-box suite for GPU, RAM, and Disk (menu bar + panel + `MetricDetailView`):**
+  - **`GPU`:** `8×4` rolling load waterfall pill in the menu bar (`gpuMenuBarHistory`, recency fade left→right) and `GPUCoreMatrixCard` (`20×6` rolling pixel-box oscilloscope, dynamic `sysctl` + Rust `vrs_hw_gpu_core_count()` chip badge, Blood `vcore_chart_stats` `AVG`/`PK` chips).
+  - **`RAM`:** `8×2` (`16`-cell = `1 GB/box` on 16 GB M5) proportional **App / Wired / Compressed / Cached / Free** matrix in the menu bar and obsidian `48`-cell `MemoryWaferCard` with `FREE` & conditional `SWAP` chips (`vcore_metric_memory_segments`).
+  - **`DSK`:** `8×2` (`16`-cell) **Used / Purgeable** matrix `|` stacked 2-pixel live **R / W** I/O LEDs in the menu bar and obsidian `48`-cell `DiskSectorMapCard` with SMART health chip, `FREE` readout, and throughput LEDs (`vcore_metric_disk_blocks`).
+  - **`MetricDetailView`:** renders the matching hardware visual (`GPUCoreMatrixCard`, `MemoryWaferCard`, `DiskSectorMapCard`, `ArchBatteryCellView`) inside `summaryCard`.
+- **1 new Rust export (`hw_telemetry.rs`, 57 source exports / 51 linked after `-dead_strip`):** `vrs_hw_gpu_core_count` (direct `IOAccelerator` `"gpu-core-count"` CF read).
+- **1 new Blood export (`metrics.blood`, 84 `@export`s / 89 archive `T _vcore_*` / 70 linked after `-dead_strip`):** `vcore_metric_gpu_shader_tiles`.
+- **`MetricHistory.recent(_:)`:** O(limit) tail slice without copying the full ring buffer.
+- **App-wide `MemoryPressureMonitor`:** wired in `AppDelegate` to evict `MenuBarRenderer.blockImageCache`, `WallpaperThumbnailCache`, `ResponsibleProcess.iconCache`, `RecentCaptureService.thumbnailCache`, and `BackdropPickerAssets.thumbnailCache` on `.warning`/`.critical`.
+
+### Changed & Fixed
+- **Zero-quality-loss binary stripping (`build.sh`):** added `-Xlinker -dead_strip` and `strip -x` (local non-global symbols only) for release builds. App bundle shrank **`99 MB` → `44 MB` (`−55.6%`)**, executable **`91 MB` → `35 MB` (`−61.5%`)**, `__LINKEDIT` **`52.60 MB` → `0.79 MB` (`−98.5%`)**, `__TEXT` **`35.77 MB` → `33.22 MB`**, symbol table **`253,849` → `5,228`**, DMG **`35 MB` → `24 MB`**, ZIP **`30 MB` → `22 MB`**, and initial launch RSS **`144 MB` → `62 MB`**.
+- **Bounded image cache byte ceilings:** added `totalCostLimit` to `WallpaperThumbnailCache` (`16 MB`), `RecentCaptureService.thumbnailCache` (`12 MB`), and `BackdropPickerAssets.thumbnailCache` (`12 MB`), passing estimated bitmap costs on insert.
+- **Stopped 30 Hz marquee burn in `NotchNoticeView`:** pauses `TimelineView` once scrolled to the end of `travel` (resets on text/width change via `.task(id:)`).
+- Updated `MenuBarMetricsPreview`, `MonitorSettings` Arch preview card, and `Tests/generate_sources.py` for the new `arch4` data fields.
+
 ### AlloyBar — Personal Non-Commercial Fork (`3.4.7-alloybar.7`, build `117`)
 Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signing, `AppInfo.selfUpdatesDisabled = true`) in compliance with `TRADEMARKS.md`. Intended for personal, non-commercial use only. **Originally based on Vorssaint `v3.4.7` (GPL-3.0-or-later)**, integrating Textream `v1.8.0` (MIT), Blood `v0.0.25` (MIT), and Rust `1.97.1`.
 

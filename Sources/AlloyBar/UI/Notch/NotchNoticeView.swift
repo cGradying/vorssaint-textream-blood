@@ -161,6 +161,7 @@ private struct NotchTrackText: View {
     let alignment: Alignment
     var monospacedDigits = false
     @State private var began = Date()
+    @State private var marqueeSettled = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var font: NSFont {
@@ -177,8 +178,10 @@ private struct NotchTrackText: View {
         let travel = max(0, measured(text) - available)
         Group {
             if travel > 0, !reduceMotion {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
-                    let moved = min(travel, max(0, context.date.timeIntervalSince(began)) * 24)
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: marqueeSettled)) { context in
+                    let moved = marqueeSettled
+                        ? travel
+                        : min(travel, max(0, context.date.timeIntervalSince(began)) * 24)
                     let hasMore = moved < travel
                     HStack(spacing: 0) {
                         Text(text).lineLimit(1).fixedSize()
@@ -195,7 +198,19 @@ private struct NotchTrackText: View {
         .font(Font(font as CTFont))
         .frame(width: available, alignment: alignment)
         .clipped()
-        .onAppear { began = Date() }
+        .onAppear {
+            began = Date()
+            marqueeSettled = false
+        }
+        .task(id: "\(text)|\(Int(available))") {
+            marqueeSettled = false
+            began = Date()
+            guard travel > 0, !reduceMotion else { return }
+            let durationNs = UInt64((Double(travel) / 24.0 + 0.12) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: durationNs)
+            guard !Task.isCancelled else { return }
+            marqueeSettled = true
+        }
         .onChange(of: text) { _, _ in began = Date() }
     }
 }

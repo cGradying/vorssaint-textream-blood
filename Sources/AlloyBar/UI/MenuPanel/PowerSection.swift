@@ -388,7 +388,7 @@ struct PowerSection: View {
 
 /// Hardware-style segmented battery cell indicator with positive terminal nub
 /// and a restrained 12fps charging shimmer gated strictly to `isCharging && !reduceMotion`.
-private struct ArchBatteryCellView: View {
+struct ArchBatteryCellView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     let charge: Int

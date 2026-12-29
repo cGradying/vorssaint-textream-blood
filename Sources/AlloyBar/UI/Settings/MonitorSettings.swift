@@ -353,14 +353,23 @@ private struct MenuBarStyleChoice: View {
                     }
                 }
             } else {
-                // 4x2 RAM wafer
-                HStack(spacing: 1) {
-                    ForEach(0..<4, id: \.self) { c in
-                        VStack(spacing: 1) {
+                // 8x2 category-coded RAM pixel matrix (App / Wired / Compressed / Cached / Free)
+                let wired = Color(red: 0.22, green: 0.74, blue: 0.97)
+                let elevHex = MenuBarUsageBarSupport.currentColorHex(for: .elevated)
+                let elevRGB = MenuBarUsageBarSupport.rgb(for: elevHex, fallback: MenuBarUsageBarSupport.defaultElevatedColor)
+                let comp = Color(red: elevRGB.red, green: elevRGB.green, blue: elevRGB.blue)
+                let critHex = MenuBarUsageBarSupport.currentColorHex(for: .critical)
+                let critRGB = MenuBarUsageBarSupport.rgb(for: critHex, fallback: MenuBarUsageBarSupport.defaultCriticalColor)
+                let cached = Color(red: critRGB.red, green: critRGB.green, blue: critRGB.blue)
+                HStack(spacing: 1.0) {
+                    ForEach(0..<8, id: \.self) { c in
+                        VStack(spacing: 1.0) {
                             ForEach((0..<2).reversed(), id: \.self) { r in
-                                RoundedRectangle(cornerRadius: 0.5)
-                                    .fill((c * 2 + r) < 5 ? tint : Color.white.opacity(0.12))
-                                    .frame(width: 2.8, height: 3.6)
+                                let slot = c * 2 + r
+                                let col: Color = slot < 5 ? tint : (slot < 8 ? wired : (slot < 10 ? comp : (slot < 12 ? cached : Color.white.opacity(0.12))))
+                                RoundedRectangle(cornerRadius: 0.45)
+                                    .fill(col)
+                                    .frame(width: 2.0, height: 2.0)
                             }
                         }
                     }
