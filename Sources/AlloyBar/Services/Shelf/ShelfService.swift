@@ -616,6 +616,7 @@ final class ShelfService: ObservableObject {
     private func closeDragGesture() {
         if !isInternalDragActive { NotchService.shared.fileDragChanged(false) }
         dragGesture = .idle
+        dockAnswer = nil
         dragBaselineChangeCount = NSPasteboard(name: .drag).changeCount
         dragRestingChangeCount = dragBaselineChangeCount
     }
@@ -633,7 +634,19 @@ final class ShelfService: ObservableObject {
         }
     }
 
+    /// A drag asks this for every move, nearly always about the same window
+    /// and process, so the last answer is kept until the button is released.
+    private var dockAnswer: (window: Int, source: Int64, isDock: Bool)?
+
     private func eventBelongsToDock(_ event: NSEvent) -> Bool {
+        let source = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) ?? 0
+        if let dockAnswer, dockAnswer.window == event.windowNumber, dockAnswer.source == source { return dockAnswer.isDock }
+        let isDock = readsAsDockEvent(event)
+        dockAnswer = (event.windowNumber, source, isDock)
+        return isDock
+    }
+
+    private func readsAsDockEvent(_ event: NSEvent) -> Bool {
         if let cgEvent = event.cgEvent {
             let pid = pid_t(cgEvent.getIntegerValueField(.eventSourceUnixProcessID))
             if isDockProcess(pid) { return true }

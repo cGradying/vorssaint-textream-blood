@@ -17,3 +17,4 @@ pub mod recorder_motion;
 pub mod scroll_media;
 pub mod strip_raster;
 pub mod window_layout;
+pub mod window_probe;
