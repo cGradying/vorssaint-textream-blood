@@ -127,6 +127,10 @@ size_t vrs_hw_cpu_cores(const uint32_t *prev_ticks_ptr, size_t prev_core_count, 
 uint8_t vrs_hw_gpu_utilization(double *out_pct);
 size_t vrs_hw_gpu_time_per_pid(int32_t *out_pids, double *out_ns, size_t cap);
 size_t vrs_hw_proc_cpu_all(int32_t *out_pids, uint64_t *out_ns, size_t cap);
+uint8_t vrs_hw_proc_cpu_prime(void);
+size_t vrs_hw_proc_cpu_delta_top(size_t limit, double min_pct, uint32_t processor_count, uint64_t min_elapsed_ns, uint64_t max_age_ns, int32_t *out_pids, double *out_pcts, uint64_t *out_starts, uint8_t *out_primed, uint8_t *out_too_soon, size_t cap);
+uint8_t vrs_hw_proc_gpu_prime(void);
+size_t vrs_hw_proc_gpu_delta_top(size_t limit, double min_pct, uint64_t min_elapsed_ns, uint64_t max_age_ns, int32_t *out_pids, double *out_pcts, uint8_t *out_primed, uint8_t *out_too_soon, size_t cap);
 size_t vrs_hw_proc_top_memory(size_t limit, int32_t *out_pids, uint64_t *out_bytes, size_t cap);
 size_t vrs_hw_proc_name(int32_t pid, uint8_t *out_ptr, size_t cap);
 

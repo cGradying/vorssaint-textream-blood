@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### AlloyBar — Personal Non-Commercial Fork (`3.4.7-alloybar.7`, build `117`)
+Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signing, `AppInfo.selfUpdatesDisabled = true`) in compliance with `TRADEMARKS.md`. Intended for personal, non-commercial use only. **Originally based on Vorssaint `v3.4.7` (GPL-3.0-or-later)**, integrating Textream `v1.8.0` (MIT), Blood `v0.0.25` (MIT), and Rust `1.97.1`.
+
+### Added
+- **Fast-open stateful CPU/GPU process delta engine (`hw_telemetry.rs`, 4 new exports — now 56 `T _vrs_*` exports):** `vrs_hw_proc_cpu_prime`, `vrs_hw_proc_cpu_delta_top`, `vrs_hw_proc_gpu_prime`, and `vrs_hw_proc_gpu_delta_top`. Primes monotonic `mach_absolute_time` baselines when the popover opens (`0.94 ms` CPU / `0.61 ms` GPU, zero idle cost when closed), verifies PID reuse via `ri_proc_start_abstime`, partially sorts top-K in O(N) with zero Swift dictionary allocation (`106.14 ms` → **`67.18 ms`**, **`1.58×`** faster across 200 runs), and triggers a **`280 ms` cold-start burst** (`288.3 ms` measured for 15 live rows instead of waiting 4–5 s on `monitorIntervalSeconds = 5`).
+- **4 new Blood telemetry & animation kernels (`metrics.blood`, now 83 `@export`s / 88 `T _vcore_*` symbols):** `vcore_metric_memory_segments`, `vcore_metric_disk_blocks`, `vcore_metric_arch_cpu_cells`, and `vcore_metric_anim_step` (`100k × 4` calls in **`12.22 ms`**).
+- **Unique panel presentations & efficient animations:**
+  - **`CPUCoreMatrix`:** uniform 8-row square pixel-box LED matrix per core with peak-hold ghost cap pixel and spring animation (`reduceMotion` respected).
+  - **`MemoryWaferCard`:** 48-cell (`24×2`) RAM pixel-wafer allocation map showing exact kernel **App / Wired / Compressed / Cached / Free** cells (`SystemInfo.memoryUsage()` now exposes exact `wired` bytes).
+  - **`DiskSectorMapCard`:** 24-block NVMe sector map separating **Used / Purgeable / Free** blocks with live Read/Write activity LED indicators.
+  - **`ArchBatteryCellView`:** 10-cell hardware battery graphic with positive terminal nub, wattage/health tooltip, and a `12fps` charging wave gated strictly to `isCharging && !reduceMotion`.
+- **Custom Arch menu bar pills & burst animation:**
+  - `CPU` uses crisp `4`-row `2×2pt` square pixel boxes on an exact `1.0pt` grid with a mathematically centered `4S | 6E` cluster divider; `GPU` uses a `4×2` shader-tile grid; `RAM` uses a `4×2` memory-wafer bank with integrated pressure LED dot; `DSK` uses `6` sharp NVMe sector blocks with a live track rail; `BAT` uses a `5`-cell segmented pixel battery with positive nub and charging bolt overlay (`archBatteryBlock`).
+  - Zero-idle-overhead 3-frame (`0.085s`) burst interpolation in `StatusItemController` driven by Blood `vcore_metric_anim_step` when `.arch` readings change (`reduceMotion` respected).
+
+### Fixed
+- **Arch menu bar vertical & text alignment:** centered `archBlockAttachment` / `archBatteryBlockAttachment` on `statusFont`'s exact mid-line (`+4.38pt`), centered uppercase labels/digits by `capHeight` (`(height - font.capHeight)/2 + font.descender`) instead of line-box height, and snapped pixel matrices to exact `1.0pt` grid spacing so zero columns wobble or drift.
+- Updated `MenuBarMetricsPreview` (no longer falls back to `usageBarBlock` for `.archBlock`) and `MonitorSettings` Arch preview card to show pixel-box CPU, RAM wafer, and segmented battery pills.
+- Removed the extra `0.2s` opening delay in `MetricDetailView.refreshProcessRows`.
+- Updated `CommandBarCatalog.cachedMemory` tuple for `wired: UInt64` and `Tests/generate_sources.py` for `.archBatteryBlock`.
+
 ### AlloyBar — Personal Non-Commercial Fork (`3.4.7-alloybar.6`, build `116`)
 Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signing, `AppInfo.selfUpdatesDisabled = true`) in compliance with `TRADEMARKS.md`. Intended for personal, non-commercial use only. **Originally based on Vorssaint `v3.4.7` (GPL-3.0-or-later)**, integrating Textream `v1.8.0` (MIT), Blood `v0.0.25` (MIT), and Rust `1.97.1`.
 

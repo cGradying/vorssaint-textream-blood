@@ -320,47 +320,87 @@ private struct MenuBarStyleChoice: View {
                 bar(label: "RAM", fraction: 0.61)
             }
         case .arch:
-            HStack(spacing: 6) {
-                archPill(label: "CPU", pct: "42%", cores: [0.6, 0.4, 0.8, 0.5, 0.2, 0.3, 0.1, 0.2, 0.1, 0.2])
-                archPill(label: "RAM", pct: "61%", cores: [])
+            HStack(spacing: 5) {
+                archPill(label: "CPU", pct: "42%", cores: [0.6, 0.4, 0.9, 0.5, 0.2, 0.3, 0.1, 0.2, 0.1, 0.2], superCount: 4)
+                archPill(label: "RAM", pct: "61%", cores: [], superCount: 0)
+                archBatteryPill(pct: 84)
             }
         }
     }
 
-    private func archPill(label: String, pct: String, cores: [CGFloat]) -> some View {
+    private func archPill(label: String, pct: String, cores: [CGFloat], superCount: Int) -> some View {
         let normalHex = MenuBarUsageBarSupport.currentColorHex(for: .normal)
         let normal = MenuBarUsageBarSupport.rgb(for: normalHex, fallback: MenuBarUsageBarSupport.defaultNormalColor)
         let tint = Color(red: normal.red, green: normal.green, blue: normal.blue)
         return HStack(spacing: 3) {
             Text(label)
-                .font(.system(size: 7.2, weight: .bold, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.72))
+                .font(.system(size: 7.0, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.74))
             if !cores.isEmpty {
-                HStack(spacing: 1) {
+                HStack(spacing: 0.9) {
                     ForEach(0..<cores.count, id: \.self) { i in
-                        RoundedRectangle(cornerRadius: 0.6)
-                            .fill(tint)
-                            .frame(width: 1.8, height: max(2, 11 * cores[i]))
-                            .frame(height: 11, alignment: .bottom)
+                        if superCount > 0 && i == superCount {
+                            Rectangle().fill(Color.white.opacity(0.24)).frame(width: 0.6, height: 9).padding(.horizontal, 1)
+                        }
+                        let lit = Int((cores[i] * 4).rounded())
+                        VStack(spacing: 0.8) {
+                            ForEach((0..<4).reversed(), id: \.self) { r in
+                                RoundedRectangle(cornerRadius: 0.4)
+                                    .fill(r < lit ? tint.opacity(0.72 + 0.28 * Double(r + 1) / 4.0) : Color.white.opacity(0.11))
+                                    .frame(width: 2.0, height: 2.0)
+                            }
+                        }
                     }
                 }
             } else {
+                // 4x2 RAM wafer
                 HStack(spacing: 1) {
-                    ForEach(0..<5, id: \.self) { s in
-                        RoundedRectangle(cornerRadius: 0.6)
-                            .fill(s < 3 ? tint : Color.white.opacity(0.18))
-                            .frame(width: 2.5, height: 8)
+                    ForEach(0..<4, id: \.self) { c in
+                        VStack(spacing: 1) {
+                            ForEach((0..<2).reversed(), id: \.self) { r in
+                                RoundedRectangle(cornerRadius: 0.5)
+                                    .fill((c * 2 + r) < 5 ? tint : Color.white.opacity(0.12))
+                                    .frame(width: 2.8, height: 3.6)
+                            }
+                        }
                     }
                 }
             }
             Text(pct)
-                .font(.system(size: 8.2, weight: .semibold, design: .monospaced))
+                .font(.system(size: 8.0, weight: .semibold, design: .monospaced))
                 .foregroundStyle(tint)
         }
         .padding(.horizontal, 4.5)
-        .padding(.vertical, 3)
-        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6))
+        .padding(.vertical, 3.5)
+        .background(Color(red: 0.055, green: 0.075, blue: 0.085).opacity(0.86), in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 3.5, style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7))
+    }
+
+    private func archBatteryPill(pct: Int) -> some View {
+        let normalHex = MenuBarUsageBarSupport.currentColorHex(for: .normal)
+        let normal = MenuBarUsageBarSupport.rgb(for: normalHex, fallback: MenuBarUsageBarSupport.defaultNormalColor)
+        let tint = Color(red: normal.red, green: normal.green, blue: normal.blue)
+        return HStack(spacing: 3) {
+            HStack(spacing: 1) {
+                HStack(spacing: 0.9) {
+                    ForEach(0..<5, id: \.self) { i in
+                        RoundedRectangle(cornerRadius: 0.4)
+                            .fill(i < 4 ? tint : Color.white.opacity(0.12))
+                            .frame(width: 2.0, height: 5.5)
+                    }
+                }
+                .padding(1.3)
+                .overlay(RoundedRectangle(cornerRadius: 1.5).strokeBorder(Color.white.opacity(0.45), lineWidth: 0.7))
+                RoundedRectangle(cornerRadius: 0.5).fill(Color.white.opacity(0.48)).frame(width: 1.2, height: 3.5)
+            }
+            Text("\(pct)%")
+                .font(.system(size: 8.0, weight: .semibold, design: .monospaced))
+                .foregroundStyle(tint)
+        }
+        .padding(.horizontal, 4.5)
+        .padding(.vertical, 3.5)
+        .background(Color(red: 0.055, green: 0.075, blue: 0.085).opacity(0.86), in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 3.5, style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7))
     }
 
     private func block(label: String, value: String) -> some View {

@@ -47,6 +47,7 @@ struct SystemSnapshot {
     var gpuUsage: Double?          // 0...1
     var memoryUsed: UInt64?
     var memoryAppUsed: UInt64?
+    var memoryWired: UInt64?
     var memoryTotal: UInt64?
     var memoryCompressed: UInt64?
     var memoryCached: UInt64?
@@ -327,6 +328,7 @@ final class SystemMonitor: ObservableObject {
         runOnMain { [weak self] in
             guard let self else { return }
             panelClients += 1
+            ProcessUsageService.shared.primeCPUGPUBaselines()
             ensureTimer()
             refresh(suppressImmediateGPU: true)
             scheduleDeferredGPURefreshIfNeeded()
@@ -537,6 +539,7 @@ final class SystemMonitor: ObservableObject {
     private struct CachedMemoryReading {
         var used: UInt64
         var appUsed: UInt64
+        var wired: UInt64
         var total: UInt64
         var compressed: UInt64
         var cached: UInt64
@@ -810,6 +813,7 @@ final class SystemMonitor: ObservableObject {
                    let (memory, isFresh) = self.stabilizedMemoryReading(now: now) {
                     next.memoryUsed = memory.used
                     next.memoryAppUsed = memory.appUsed
+                    next.memoryWired = memory.wired
                     next.memoryTotal = memory.total
                     next.memoryCompressed = memory.compressed
                     next.memoryCached = memory.cached
@@ -1020,6 +1024,7 @@ final class SystemMonitor: ObservableObject {
             }
             let reading = CachedMemoryReading(used: memory.used,
                                               appUsed: memory.appUsed,
+                                              wired: memory.wired,
                                               total: memory.total,
                                               compressed: memory.compressed,
                                               cached: memory.cached,

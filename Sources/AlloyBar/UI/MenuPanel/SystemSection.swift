@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Vorssaint
 
 import SwiftUI
+import VorssaintBloodCore
 
 /// Which per-app breakdown is expanded in the System section.
 enum BreakdownKind {
@@ -33,6 +34,7 @@ struct SystemSection: View {
     @State private var breakdownRows: [ProcessUsage] = []
     @State private var breakdownIsLoading = false
     @State private var lastBreakdownRefresh = Date.distantPast
+    @State private var breakdownSerial = 0
     private let breakdownLimit = 15
     @AppStorage(DefaultsKey.monitorInterval) private var monitorInterval = 2
     @AppStorage(DefaultsKey.monitorGraphCPU) private var graphCPU = true
@@ -83,6 +85,7 @@ struct SystemSection: View {
             refreshBreakdown()
         }
         .onDisappear {
+            breakdownSerial &+= 1
             expanded = nil
             breakdownRows = []
             breakdownIsLoading = false
@@ -220,13 +223,14 @@ struct SystemSection: View {
 
     private func toggleBreakdown(_ kind: BreakdownKind) {
         if expanded == kind {
+            breakdownSerial &+= 1
             expanded = nil
             breakdownRows = []
             breakdownIsLoading = false
         } else {
             expanded = kind
             breakdownRows = ProcessUsageService.shared.cachedTop(kind, limit: breakdownLimit) ?? []
-            refreshBreakdown()
+            refreshBreakdown(burst: true)
         }
     }
 
@@ -237,29 +241,45 @@ struct SystemSection: View {
         if cpuAppsExpanded {
             breakdownRows = ProcessUsageService.shared.cachedTop(.cpu, limit: breakdownLimit) ?? []
         }
-        refreshBreakdown()
+        refreshBreakdown(burst: true)
     }
 
-    private func refreshBreakdown() {
+    private func refreshBreakdown(burst: Bool = false, delay: TimeInterval = 0) {
         guard let kind = expanded, kind != .cpu || !sysCPUCores || cpuAppsExpanded else { return }
+        breakdownSerial &+= 1
+        let serial = breakdownSerial
         lastBreakdownRefresh = Date()
         breakdownIsLoading = breakdownRows.isEmpty
         let sampleInterval = percentageSampleInterval
+        let limit = breakdownLimit
         let cpuPercentage = monitor.snapshot.cpuUsage.map { $0 * 100 }
         let gpuPercentage = monitor.snapshot.gpuUsage.map { $0 * 100 }
-        DispatchQueue.global(qos: .utility).async {
-            let rows = ProcessUsageService.shared.top(kind,
-                                                      limit: breakdownLimit,
-                                                      sampleInterval: sampleInterval,
-                                                      cpuPercentage: cpuPercentage,
-                                                      gpuPercentage: gpuPercentage)
-            DispatchQueue.main.async {
-                guard expanded == kind else { return }
-                breakdownIsLoading = false
-                if !rows.isEmpty || breakdownRows.isEmpty {
-                    breakdownRows = rows
+        let run = {
+            guard self.breakdownSerial == serial, self.expanded == kind else { return }
+            DispatchQueue.global(qos: .utility).async {
+                let rows = ProcessUsageService.shared.top(kind,
+                                                          limit: limit,
+                                                          sampleInterval: sampleInterval,
+                                                          cpuPercentage: cpuPercentage,
+                                                          gpuPercentage: gpuPercentage,
+                                                          allowShortBurst: burst)
+                let needsBurst = rows.isEmpty && ProcessUsageService.shared.needsFastBurst(kind)
+                DispatchQueue.main.async {
+                    guard self.breakdownSerial == serial, self.expanded == kind else { return }
+                    self.breakdownIsLoading = rows.isEmpty && needsBurst
+                    if !rows.isEmpty || self.breakdownRows.isEmpty {
+                        self.breakdownRows = rows
+                    }
+                    if rows.isEmpty && needsBurst {
+                        self.refreshBreakdown(burst: true, delay: 0.28)
+                    }
                 }
             }
+        }
+        if delay > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: run)
+        } else {
+            run()
         }
     }
 
@@ -536,6 +556,16 @@ struct SystemSection: View {
                 memorySecondaryRow(l10n.s.memoryCompressed, monitor.snapshot.memoryCompressed)
                 memorySecondaryRow(l10n.s.memoryCachedFiles, monitor.snapshot.memoryCached)
                 memorySecondaryRow(l10n.s.memorySwapUsed, monitor.snapshot.memorySwapUsed)
+                if let total = monitor.snapshot.memoryTotal, total > 0 {
+                    MemoryWaferCard(
+                        appBytes: monitor.snapshot.memoryAppUsed ?? 0,
+                        wiredBytes: monitor.snapshot.memoryWired ?? 0,
+                        compressedBytes: monitor.snapshot.memoryCompressed ?? 0,
+                        cachedBytes: monitor.snapshot.memoryCached ?? 0,
+                        totalBytes: total
+                    )
+                    .padding(.leading, 16)
+                }
                 let memoryHistory = MonitorMemoryMetric.current.history(in: monitor.snapshot)
                 if graphMemory, memoryHistory.count >= 2 {
                     Sparkline(values: memoryHistory,
@@ -632,6 +662,130 @@ struct SystemSection: View {
 
     private func formatMemory(_ bytes: UInt64) -> String {
         Self.memoryFormatter.string(fromByteCount: Int64(bytes))
+    }
+}
+
+/// Unique 48-cell (`24×2`) RAM pixel-wafer allocation map computed in one
+/// Blood pass (`vcore_metric_memory_segments`). Animates cell changes with a
+/// restrained spring (zero idle CPU cost).
+struct MemoryWaferCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    let appBytes: UInt64
+    let wiredBytes: UInt64
+    let compressedBytes: UInt64
+    let cachedBytes: UInt64
+    let totalBytes: UInt64
+
+    private let cols = 24
+    private let rows = 2
+    private var slots: Int { cols * rows }
+
+    private var segments: (app: Int, wired: Int, compressed: Int, cached: Int) {
+        var counts: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
+        let ok = withUnsafeMutableBytes(of: &counts) { raw -> UInt8 in
+            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt64.self) else { return 0 }
+            return vcore_metric_memory_segments(appBytes, wiredBytes, compressedBytes, cachedBytes,
+                                                totalBytes, UInt64(slots), ptr, 4)
+        }
+        guard ok == 1 else { return (0, 0, 0, 0) }
+        return (Int(counts.0), Int(counts.1), Int(counts.2), Int(counts.3))
+    }
+
+    private var appColor: Color {
+        if MenuBarMetricAppearance.current == .arch {
+            let hex = MenuBarUsageBarSupport.currentColorHex(for: .normal)
+            let rgb = MenuBarUsageBarSupport.rgb(for: hex, fallback: MenuBarUsageBarSupport.defaultNormalColor)
+            return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+        }
+        return PanelMetricColor.green(for: colorScheme)
+    }
+
+    private var compressedColor: Color {
+        if MenuBarMetricAppearance.current == .arch {
+            let hex = MenuBarUsageBarSupport.currentColorHex(for: .elevated)
+            let rgb = MenuBarUsageBarSupport.rgb(for: hex, fallback: MenuBarUsageBarSupport.defaultElevatedColor)
+            return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+        }
+        return PanelMetricColor.yellow(for: colorScheme)
+    }
+
+    private var cachedColor: Color {
+        if MenuBarMetricAppearance.current == .arch {
+            let hex = MenuBarUsageBarSupport.currentColorHex(for: .critical)
+            let rgb = MenuBarUsageBarSupport.rgb(for: hex, fallback: MenuBarUsageBarSupport.defaultCriticalColor)
+            return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+        }
+        return Color.accentColor.opacity(0.72)
+    }
+
+    private var wiredColor: Color {
+        PanelMetricColor.cyan(for: colorScheme)
+    }
+
+    var body: some View {
+        let seg = segments
+        let freeColor = Color.primary.opacity(0.08)
+        VStack(alignment: .leading, spacing: 5) {
+            VStack(spacing: 2.5) {
+                ForEach(0..<rows, id: \.self) { row in
+                    HStack(spacing: 2) {
+                        ForEach(0..<cols, id: \.self) { col in
+                            let idx = row * cols + col
+                            RoundedRectangle(cornerRadius: 1.0, style: .continuous)
+                                .fill(cellColor(idx: idx, seg: seg, freeColor: freeColor))
+                                .frame(height: 5.5)
+                        }
+                    }
+                }
+            }
+            .padding(4)
+            .background(Color.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.35 : 0.12), lineWidth: 0.65)
+            )
+            .animation(reduceMotion ? nil : .interpolatingSpring(stiffness: 260, damping: 24),
+                       value: "\(seg.app)-\(seg.wired)-\(seg.compressed)-\(seg.cached)")
+
+            HStack(spacing: 8) {
+                legendChip("APP", color: appColor, bytes: appBytes)
+                legendChip("WIR", color: wiredColor, bytes: wiredBytes)
+                legendChip("CMP", color: compressedColor, bytes: compressedBytes)
+                legendChip("CSH", color: cachedColor, bytes: cachedBytes)
+            }
+        }
+    }
+
+    private func cellColor(idx: Int, seg: (app: Int, wired: Int, compressed: Int, cached: Int), freeColor: Color) -> Color {
+        if idx < seg.app { return appColor }
+        if idx < seg.app + seg.wired { return wiredColor }
+        if idx < seg.app + seg.wired + seg.compressed { return compressedColor }
+        if idx < seg.app + seg.wired + seg.compressed + seg.cached { return cachedColor }
+        return freeColor
+    }
+
+    private func legendChip(_ tag: String, color: Color, bytes: UInt64) -> some View {
+        HStack(spacing: 3) {
+            RoundedRectangle(cornerRadius: 0.8, style: .continuous)
+                .fill(color)
+                .frame(width: 5, height: 5)
+            Text(tag)
+                .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(.secondary)
+            Text(shortGB(bytes))
+                .font(.system(size: 7.8, weight: .medium, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(.tertiary)
+        }
+    }
+
+    private func shortGB(_ bytes: UInt64) -> String {
+        let gb = Double(bytes) / 1_073_741_824.0
+        if gb >= 1.0 { return String(format: "%.1fG", locale: MetricFormat.locale, gb) }
+        let mb = Double(bytes) / 1_048_576.0
+        return String(format: "%.0fM", locale: MetricFormat.locale, max(0, mb))
     }
 }
 

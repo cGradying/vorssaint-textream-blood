@@ -60,10 +60,14 @@ extern uint8_t vcore_img_has_transparency_rgba32(const uint8_t *bytes_ptr, size_
 extern void vcore_img_scramble_rgba(uint8_t *bytes_ptr, size_t bytes_len, uint64_t width, uint64_t height, uint64_t bytes_per_row, uint64_t seed0, uint64_t seed1);
 extern int64_t vcore_lyrics_active_index(const double *times_ptr, size_t times_len, double position, double offset);
 extern uint64_t vcore_lyrics_parse(const uint8_t *source_ptr, size_t source_len, double duration, uint64_t max_bytes, uint64_t max_lines, double *out_times_ptr, size_t out_times_len, uint64_t *out_starts_ptr, size_t out_starts_len, uint64_t *out_lens_ptr, size_t out_lens_len, uint8_t *out_text_ptr, size_t out_text_len, uint64_t *out_meta_ptr, size_t out_meta_len);
+extern double vcore_metric_anim_step(double current, double target, double dt_sec, double speed);
 extern uint64_t vcore_metric_app_memory(uint64_t total_bytes, uint64_t page_size, uint64_t internal_pages, uint64_t purgeable_pages);
+extern uint64_t vcore_metric_arch_cpu_cells(const double *usage_ptr, size_t usage_len, uint64_t rows, uint8_t *out_cells_ptr, size_t out_cells_len);
 extern uint8_t vcore_metric_cpu_core_summary(const double *usage_ptr, size_t usage_len, const uint8_t *cluster_ids_ptr, size_t cluster_ids_len, double *out_stats_ptr, size_t out_stats_len);
 extern double vcore_metric_cpu_delta(uint64_t prev_busy, uint64_t prev_total, uint64_t cur_busy, uint64_t cur_total);
+extern uint8_t vcore_metric_disk_blocks(uint64_t used_bytes, uint64_t purgeable_bytes, uint64_t total_bytes, uint64_t slots, uint64_t *out_pair_ptr, size_t out_pair_len);
 extern void vcore_metric_memory_bundle(uint64_t total_bytes, uint64_t page_size, uint64_t wired_pages, uint64_t purgeable_pages, uint64_t compressor_pages, uint64_t external_pages, uint64_t internal_pages, uint64_t tag_storage_pages, uint64_t *out_quad_ptr, size_t out_quad_len);
+extern uint8_t vcore_metric_memory_segments(uint64_t app_bytes, uint64_t wired_bytes, uint64_t compressed_bytes, uint64_t cached_bytes, uint64_t total_bytes, uint64_t slots, uint64_t *out_counts_ptr, size_t out_counts_len);
 extern uint64_t vcore_metric_memory_used(uint64_t total_bytes, uint64_t app_bytes, uint64_t page_size, uint64_t wired_pages, uint64_t compressor_pages, uint64_t tag_storage_pages);
 extern uint8_t vcore_metric_scale_1024(double bytes, double *out_value_ptr, size_t out_value_len);
 extern uint64_t vcore_motion_focus_clusters(const double *xs_ptr, size_t xs_len, const double *ys_ptr, size_t ys_len, int64_t frame_rate, double zoom, double *out_times_ptr, size_t out_times_len, double *out_cx_ptr, size_t out_cx_len, double *out_cy_ptr, size_t out_cy_len);

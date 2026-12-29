@@ -341,4 +341,139 @@ test "metric memory math, scaling, and vad" {
     let c_out: [f64; 5] = [0.0f64; 5]
     assert metric_cpu_core_summary(c_use, c_ids, mut c_out) == 1u8
     assert c_out[0u64] == 0.5f64 && c_out[2u64] == 0.6f64 && c_out[3u64] == 4.0f64
+
+    let m_out: [u64; 4] = [0u64; 4]
+    assert metric_memory_segments(4000u64, 2000u64, 1000u64, 3000u64, 16000u64, 48u64, mut m_out) == 1u8
+    assert m_out[0u64] + m_out[1u64] + m_out[2u64] + m_out[3u64] <= 48u64
+    assert m_out[0u64] > m_out[1u64] && m_out[1u64] > m_out[2u64]
+
+    let d_out: [u64; 2] = [0u64; 2]
+    assert metric_disk_blocks(500u64, 100u64, 1000u64, 24u64, mut d_out) == 1u8
+    assert d_out[0u64] + d_out[1u64] <= 24u64 && d_out[0u64] >= 9u64 && d_out[1u64] >= 1u64
+
+    let cells: [u8; 4] = [0u8; 4]
+    let cell_src: [f64; 4] = [0.0f64, 0.5f64, 1.0f64, -1.0f64]
+    assert arch_cpu_cells(cell_src, 4u64, mut cells) == 4u64
+    assert cells[0u64] == 0u8 && cells[1u64] == 2u8 && cells[2u64] == 4u8 && cells[3u64] == 255u8
+
+    let stepped = metric_anim_step(0.0f64, 1.0f64, 0.08f64, 12.0f64)
+    assert stepped > 0.5f64 && stepped < 1.0f64
+    assert metric_anim_step(0.999f64, 1.0f64, 0.016f64, 12.0f64) == 1.0f64
+}
+
+/// Distributes a discrete memory wafer across `[app, wired, compressed, cached]`
+/// cells without ever exceeding `slots` (leaving remainder as free cells).
+@export("vcore_metric_memory_segments")
+pub fn metric_memory_segments(
+    app_bytes: u64,
+    wired_bytes: u64,
+    compressed_bytes: u64,
+    cached_bytes: u64,
+    total_bytes: u64,
+    slots: u64,
+    mut out_counts: [u64],
+) -> u8 {
+    if total_bytes == 0u64 || slots == 0u64 || out_counts.len() < 4u64 { return 0u8 }
+    let t = total_bytes.to_f64();
+    let s = slots.to_f64();
+    let vals: [u64; 4] = [app_bytes, wired_bytes, compressed_bytes, cached_bytes];
+    let counts: [u64; 4] = [0u64; 4];
+    let used = 0u64;
+    let i = 0u64;
+    while i < 4u64 {
+        let v = vals[i];
+        if v > 0u64 {
+            let exact = (v.to_f64() / t) * s;
+            let c = exact.round().to_u64();
+            if c == 0u64 && exact >= 0.01f64 { c = 1u64; }
+            if used + c > slots { c = slots - used; }
+            counts[i] = c;
+            used += c;
+        }
+        i += 1u64;
+    }
+    out_counts[0u64] = counts[0u64];
+    out_counts[1u64] = counts[1u64];
+    out_counts[2u64] = counts[2u64];
+    out_counts[3u64] = counts[3u64];
+    1u8
+}
+
+/// Distributes NVMe sector blocks into `[active_used, purgeable]` cells;
+/// `slots - (active_used + purgeable)` represents free space.
+@export("vcore_metric_disk_blocks")
+pub fn metric_disk_blocks(
+    used_bytes: u64,
+    purgeable_bytes: u64,
+    total_bytes: u64,
+    slots: u64,
+    mut out_pair: [u64],
+) -> u8 {
+    if total_bytes == 0u64 || slots == 0u64 || out_pair.len() < 2u64 { return 0u8 }
+    let clamped_used = if used_bytes > total_bytes { total_bytes } else { used_bytes };
+    let clamped_purge = if purgeable_bytes > clamped_used { clamped_used } else { purgeable_bytes };
+    let active = clamped_used - clamped_purge;
+    let t = total_bytes.to_f64();
+    let s = slots.to_f64();
+    let a_c = ((active.to_f64() / t) * s).round().to_u64();
+    if active > 0u64 && a_c == 0u64 { a_c = 1u64; }
+    if a_c > slots { a_c = slots; }
+    let p_c = 0u64;
+    if clamped_purge > 0u64 && a_c < slots {
+        let pe = (clamped_purge.to_f64() / t) * s;
+        p_c = pe.round().to_u64();
+        if p_c == 0u64 && pe >= 0.01f64 { p_c = 1u64; }
+        if a_c + p_c > slots { p_c = slots - a_c; }
+    }
+    out_pair[0u64] = a_c;
+    out_pair[1u64] = p_c;
+    1u8
+}
+
+/// Quantizes per-core usage (`0...1`, `< 0` missing) into discrete pixel-box
+/// row counts (`0...rows`, or `255` sentinel for missing/baseline core).
+@export("vcore_metric_arch_cpu_cells")
+pub fn arch_cpu_cells(usage: [f64], rows: u64, mut out_cells: [u8]) -> u64 {
+    let n = usage.len();
+    let cap = out_cells.len();
+    let count = if n < cap { n } else { cap };
+    if count == 0u64 || rows == 0u64 { return 0u64 }
+    let max_r = if rows > 254u64 { 254u64 } else { rows };
+    let r_f = max_r.to_f64();
+    let i = 0u64;
+    while i < count {
+        let v = usage[i];
+        if v < 0.0f64 {
+            out_cells[i] = 255u8;
+        } else {
+            let clamped = if v > 1.0f64 { 1.0f64 } else { v };
+            let lit = (clamped * r_f).round().to_u64();
+            if clamped >= 0.03f64 && lit == 0u64 { lit = 1u64; }
+            if lit > max_r { lit = max_r; }
+            out_cells[i] = lit.to_u8();
+        }
+        i += 1u64;
+    }
+    count
+}
+
+/// Exponential ease-out step shared across CPU pixel-box, RAM wafer, and disk
+/// LED animations. Snaps cleanly to `target` when residual < 0.002.
+@export("vcore_metric_anim_step")
+pub fn metric_anim_step(current: f64, target: f64, dt_sec: f64, speed: f64) -> f64 {
+    let diff = target - current;
+    let abs_diff = if diff < 0.0f64 { -diff } else { diff };
+    if abs_diff < 0.002f64 || dt_sec <= 0.0f64 || speed <= 0.0f64 { return target }
+    let k = dt_sec * speed;
+    let alpha = if k >= 12.0f64 {
+        1.0f64
+    } else {
+        // 4th-order Padé-like smooth exp(-k) approximation (no libm dep in Blood)
+        let denom = 1.0f64 + k + 0.5f64 * k * k + (k * k * k) / 6.0f64 + (k * k * k * k) / 24.0f64;
+        1.0f64 - 1.0f64 / denom
+    };
+    let next = current + diff * alpha;
+    let rem = target - next;
+    let abs_rem = if rem < 0.0f64 { -rem } else { rem };
+    if abs_rem < 0.002f64 { target } else { next }
 }

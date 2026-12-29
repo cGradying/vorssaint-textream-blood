@@ -176,7 +176,7 @@ struct MetricDetailView: View {
             if kind == .network {
                 startNetworkMonitoringIfNeeded()
             }
-            refreshProcessRows(force: true, delay: 0.2)
+            refreshProcessRows(force: true, delay: 0)
         }
         .onChange(of: kind) { oldKind, newKind in
             if oldKind == .network, newKind != .network {
@@ -184,7 +184,7 @@ struct MetricDetailView: View {
             } else if oldKind != .network, newKind == .network {
                 startNetworkMonitoringIfNeeded()
             }
-            refreshProcessRows(force: true, delay: 0.2)
+            refreshProcessRows(force: true, delay: 0)
         }
         .onReceive(monitor.$snapshot) { _ in refreshProcessRows(force: false) }
         .onDisappear {
@@ -721,16 +721,20 @@ struct MetricDetailView: View {
                                                           limit: processLimit,
                                                           sampleInterval: sampleInterval,
                                                           cpuPercentage: cpuPercentage,
-                                                          gpuPercentage: gpuPercentage)
+                                                          gpuPercentage: gpuPercentage,
+                                                          allowShortBurst: force)
                 let isWarmingUp = processKind == .network && ProcessUsageService.shared.networkMonitoringIsWarmingUp
+                let needsBurst = rows.isEmpty && ProcessUsageService.shared.needsFastBurst(processKind)
                 DispatchQueue.main.async {
                     guard self.refreshSerial == serial,
                           self.kind.processKind == processKind else { return }
-                    self.processRowsLoading = rows.isEmpty && isWarmingUp
+                    self.processRowsLoading = rows.isEmpty && (isWarmingUp || needsBurst)
                     if !rows.isEmpty || self.processRows.isEmpty {
                         self.processRows = rows
                     }
-                    if rows.isEmpty && isWarmingUp {
+                    if rows.isEmpty && needsBurst {
+                        self.refreshProcessRows(force: true, delay: 0.28)
+                    } else if rows.isEmpty && isWarmingUp {
                         self.refreshProcessRows(force: true, delay: 1.0)
                     }
                 }

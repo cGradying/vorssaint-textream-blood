@@ -120,9 +120,11 @@ struct MenuPanelView: View {
         .onAppear {
             applyFocus(panelFocus.request)
             KeepAwakeManager.shared.refreshPasswordlessStatus()
+            ProcessUsageService.shared.primeCPUGPUBaselines()
             syncMonitorSampling()
         }
         .onReceive(NotificationCenter.default.publisher(for: .menuPanelWillShow)) { _ in
+            ProcessUsageService.shared.primeCPUGPUBaselines()
             syncMonitorSampling()
         }
         .onDisappear {

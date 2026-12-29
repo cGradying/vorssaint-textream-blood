@@ -13,7 +13,9 @@ struct CPUCoreMatrix: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var width: CGFloat = 280
+    @State private var peakCells: [Int] = []
     let usage: [Double?]
+    private let pixelRows = 8
 
     private static let chipSpecBadge: String = {
         func sysctlString(_ name: String) -> String? {
@@ -37,11 +39,15 @@ struct CPUCoreMatrix: View {
         let layout: [[CPUCoreSegment]] = CPUCoreLayout.rows(groups: groups, width: max(70, width - 18))
         let summary = computeClusterSummary(groups: groups)
         let rowCount = CGFloat(layout.count)
-        let height: CGFloat = 24 + rowCount * 96 + max(0, rowCount - 1) * 10 + 18
+        let height: CGFloat = 24 + rowCount * 92 + max(0, rowCount - 1) * 10 + 18
         GeometryReader { proxy in
             grid(layout, summary: summary, strings: strings)
-                .onAppear { width = proxy.size.width }
+                .onAppear {
+                    width = proxy.size.width
+                    updatePeakCells()
+                }
                 .onChange(of: proxy.size.width) { _, value in width = value }
+                .onChange(of: usage) { _, _ in updatePeakCells() }
         }
         .frame(height: height)
         .accessibilityElement(children: .contain)
@@ -164,34 +170,77 @@ struct CPUCoreMatrix: View {
         .frame(width: segment.width, alignment: .leading)
     }
 
+    private func quantizedCells() -> [UInt8] {
+        guard !usage.isEmpty else { return [] }
+        let flat = usage.map { $0 ?? -1.0 }
+        var out = [UInt8](repeating: 255, count: usage.count)
+        let _ = flat.withUnsafeBufferPointer { fb in
+            out.withUnsafeMutableBufferPointer { ob in
+                guard let fp = fb.baseAddress, let op = ob.baseAddress else { return UInt64(0) }
+                return vcore_metric_arch_cpu_cells(fp, fb.count, UInt64(pixelRows), op, ob.count)
+            }
+        }
+        return out
+    }
+
+    private func updatePeakCells() {
+        let cells = quantizedCells()
+        if peakCells.count != cells.count {
+            peakCells = cells.map { $0 == 255 ? 0 : Int($0) }
+            return
+        }
+        for i in 0..<cells.count {
+            let cur = cells[i] == 255 ? 0 : Int(cells[i])
+            if cur >= peakCells[i] {
+                peakCells[i] = cur
+            } else if peakCells[i] > 0 {
+                peakCells[i] -= 1
+            }
+        }
+    }
+
     private func coreBar(_ index: Int, width: Double, strings: CPUCoreFeatureStrings) -> some View {
         let value: Double? = usage[index]
-        let segments = 10
-        let litCount = value.map { Int((MenuBarUsageBarSupport.clampedFraction($0) * Double(segments)).rounded()) } ?? 0
-        let color = value.map(loadColor(for:)) ?? .secondary
-        return VStack(spacing: 2) {
-            VStack(spacing: 1.8) {
-                ForEach((0..<segments).reversed(), id: \.self) { tick in
-                    let isLit = value != nil && tick < litCount
-                    RoundedRectangle(cornerRadius: 1.0, style: .continuous)
-                        .fill(isLit ? color : Color.primary.opacity(0.08))
-                        .frame(height: 4.2)
+        let cellByte: UInt8 = value.map { v in
+            var out: UInt8 = 0
+            let src = [v]
+            _ = src.withUnsafeBufferPointer { sb in
+                withUnsafeMutablePointer(to: &out) { op in
+                    vcore_metric_arch_cpu_cells(sb.baseAddress, 1, UInt64(pixelRows), op, 1)
                 }
             }
-            .padding(1.5)
-            .frame(width: width, height: 61)
-            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 2.5, style: .continuous))
+            return out
+        } ?? 255
+        let litCount = cellByte == 255 ? 0 : Int(cellByte)
+        let peakRow = (index < peakCells.count && peakCells[index] > litCount) ? peakCells[index] - 1 : -1
+        let color = value.map(loadColor(for:)) ?? .secondary
+        let cellSide = max(4.0, min(6.2, width - 4.0))
+        return VStack(spacing: 3) {
+            VStack(spacing: 2.0) {
+                ForEach((0..<pixelRows).reversed(), id: \.self) { row in
+                    let isLit = value != nil && row < litCount
+                    let isPeak = value != nil && row == peakRow
+                    RoundedRectangle(cornerRadius: 0.9, style: .continuous)
+                        .fill(isLit ? color.opacity(0.68 + 0.32 * Double(row + 1) / Double(pixelRows))
+                                    : (isPeak ? color.opacity(0.42) : Color.primary.opacity(0.08)))
+                        .frame(width: cellSide, height: cellSide)
+                }
+            }
+            .padding(.horizontal, 2)
+            .padding(.vertical, 3)
+            .frame(width: width)
+            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
                     .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.5 : 0.14),
                                   style: StrokeStyle(lineWidth: 0.65, dash: value == nil ? [2, 2] : []))
             )
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: litCount)
+            .animation(reduceMotion ? nil : .interpolatingSpring(stiffness: 280, damping: 24), value: litCount)
 
             Text(value.map { "\(Int(($0 * 100).rounded()))" } ?? "–")
-                .font(.system(size: 8.2, weight: .medium, design: .monospaced))
+                .font(.system(size: 8.2, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
-                .foregroundStyle(value == nil ? .secondary : color.opacity(0.9))
+                .foregroundStyle(value == nil ? .secondary : color.opacity(0.92))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }

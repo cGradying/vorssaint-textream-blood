@@ -53,7 +53,7 @@ enum SystemInfo {
                            isOnExternalPower: state == "AC Power")
     }
 
-    static func memoryUsage() -> (used: UInt64, appUsed: UInt64, total: UInt64, compressed: UInt64, cached: UInt64, swapUsed: UInt64?)? {
+    static func memoryUsage() -> (used: UInt64, appUsed: UInt64, wired: UInt64, total: UInt64, compressed: UInt64, cached: UInt64, swapUsed: UInt64?)? {
         guard let stats = VMStatisticsDecoder.read() else { return nil }
         let total = ProcessInfo.processInfo.physicalMemory
         let pageSize = UInt64(vm_kernel_page_size)
@@ -72,11 +72,13 @@ enum SystemInfo {
             )
         }
         let (appUsed, used, compressed, cached) = quad
+        let wiredRaw = stats.wiredPages.multipliedReportingOverflow(by: pageSize)
+        let wired = wiredRaw.overflow ? 0 : min(total, wiredRaw.partialValue)
         var swap = xsw_usage()
         var swapSize = MemoryLayout<xsw_usage>.stride
         let swapUsed = sysctlbyname("vm.swapusage", &swap, &swapSize, nil, 0) == 0
             ? swap.xsu_used
             : nil
-        return (used, appUsed, total, compressed, cached, swapUsed)
+        return (used, appUsed, wired, total, compressed, cached, swapUsed)
     }
 }

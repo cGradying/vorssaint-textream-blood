@@ -55,11 +55,16 @@ impl RawRusageV6 {
     fn phys_footprint(&self) -> u64 {
         self.read_u64(72)
     }
+    #[inline(always)]
+    fn proc_start_abstime(&self) -> u64 {
+        self.read_u64(80)
+    }
 }
 
 extern "C" {
     fn mach_host_self() -> u32;
     fn mach_task_self() -> u32;
+    fn mach_absolute_time() -> u64;
     fn mach_timebase_info(info: *mut MachTimebaseInfo) -> i32;
     fn host_statistics(
         host_priv: u32,
@@ -528,7 +533,373 @@ pub unsafe extern "C" fn vrs_hw_gpu_time_per_pid(
     written
 }
 
-/// Collects cumulative CPU nanoseconds (user + system) for all visible PIDs via
+// MARK: - Stateful monotonic CPU & GPU process delta engines
+
+struct CpuDeltaCache {
+    time_ns: u64,
+    samples: HashMap<i32, (u64, u64)>, // pid -> (cpu_ns, proc_start_abstime)
+    pid_buf: Vec<i32>,
+}
+
+impl CpuDeltaCache {
+    fn new() -> Self {
+        Self {
+            time_ns: 0,
+            samples: HashMap::with_capacity(1024),
+            pid_buf: Vec::with_capacity(1024),
+        }
+    }
+}
+
+fn cpu_delta_cache() -> &'static Mutex<CpuDeltaCache> {
+    static CACHE: OnceLock<Mutex<CpuDeltaCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(CpuDeltaCache::new()))
+}
+
+struct GpuDeltaCache {
+    time_ns: u64,
+    samples: HashMap<i32, f64>, // pid -> accumulatedGPUTime ns
+}
+
+impl GpuDeltaCache {
+    fn new() -> Self {
+        Self {
+            time_ns: 0,
+            samples: HashMap::with_capacity(128),
+        }
+    }
+}
+
+fn gpu_delta_cache() -> &'static Mutex<GpuDeltaCache> {
+    static CACHE: OnceLock<Mutex<GpuDeltaCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(GpuDeltaCache::new()))
+}
+
+#[inline]
+unsafe fn now_monotonic_ns() -> u64 {
+    let tb = timebase();
+    mach_to_ns(mach_absolute_time(), tb).unwrap_or(0)
+}
+
+unsafe fn fill_cpu_map(pid_buf: &mut Vec<i32>, out: &mut HashMap<i32, (u64, u64)>) {
+    let tb = timebase();
+    let est = proc_listallpids(ptr::null_mut(), 0).max(1) as usize;
+    let needed = est + 64;
+    if pid_buf.len() < needed {
+        pid_buf.resize(needed, 0);
+    }
+    let byte_len = (pid_buf.len() * std::mem::size_of::<i32>()) as i32;
+    let count = proc_listallpids(pid_buf.as_mut_ptr() as *mut c_void, byte_len);
+    out.clear();
+    if count <= 0 {
+        return;
+    }
+    let n = (count as usize).min(pid_buf.len());
+    let mut info = RawRusageV6::new();
+    for &pid in &pid_buf[..n] {
+        if pid <= 0 {
+            continue;
+        }
+        if proc_pid_rusage(pid, RUSAGE_INFO_CURRENT, info.0.as_mut_ptr() as *mut c_void) != 0 {
+            continue;
+        }
+        let total = match info.user_time().checked_add(info.system_time()) {
+            Some(v) => v,
+            None => continue,
+        };
+        if let Some(ns) = mach_to_ns(total, tb) {
+            out.insert(pid, (ns, info.proc_start_abstime()));
+        }
+    }
+}
+
+unsafe fn fill_gpu_map(totals: &mut HashMap<i32, f64>) -> bool {
+    totals.clear();
+    let creator_key = cf_key_creator();
+    let app_usage_key = cf_key_app_usage();
+    let gpu_time_key = cf_key_gpu_time();
+    let str_tid = CFStringGetTypeID();
+    let arr_tid = CFArrayGetTypeID();
+    let dict_tid = CFDictionaryGetTypeID();
+    let num_tid = CFNumberGetTypeID();
+
+    let mut guard = match accel_cache().lock() {
+        Ok(g) => g,
+        Err(_) => return false,
+    };
+    if guard.0.is_empty() {
+        guard.refresh();
+    }
+    let mut cbuf = [0u8; 128];
+    for &svc in &guard.0 {
+        let mut clients: u32 = 0;
+        if IORegistryEntryGetChildIterator(svc, b"IOService\0".as_ptr(), &mut clients) != KERN_SUCCESS {
+            continue;
+        }
+        loop {
+            let client = IOIteratorNext(clients);
+            if client == 0 {
+                break;
+            }
+            let creator = IORegistryEntryCreateCFProperty(client, creator_key, ptr::null(), 0);
+            let pid = if !creator.is_null() {
+                let p = if CFGetTypeID(creator) == str_tid
+                    && CFStringGetCString(creator, cbuf.as_mut_ptr(), cbuf.len() as isize, K_CF_STRING_ENCODING_UTF8) != 0
+                {
+                    let len = cbuf.iter().position(|&b| b == 0).unwrap_or(cbuf.len());
+                    parse_creator_pid(&cbuf[..len])
+                } else {
+                    None
+                };
+                CFRelease(creator);
+                p
+            } else {
+                None
+            };
+            if let Some(pid) = pid {
+                let usage = IORegistryEntryCreateCFProperty(client, app_usage_key, ptr::null(), 0);
+                if !usage.is_null() {
+                    if CFGetTypeID(usage) == arr_tid {
+                        let count = CFArrayGetCount(usage);
+                        let mut sum = 0.0f64;
+                        for idx in 0..count {
+                            let entry = CFArrayGetValueAtIndex(usage, idx);
+                            if entry.is_null() || CFGetTypeID(entry) != dict_tid {
+                                continue;
+                            }
+                            let t = CFDictionaryGetValue(entry, gpu_time_key);
+                            if t.is_null() || CFGetTypeID(t) != num_tid {
+                                continue;
+                            }
+                            let mut f: f64 = 0.0;
+                            if CFNumberGetValue(t, K_CF_NUMBER_FLOAT64_TYPE, &mut f as *mut f64 as *mut c_void) != 0 {
+                                sum += f;
+                            } else {
+                                let mut iv: i64 = 0;
+                                if CFNumberGetValue(t, K_CF_NUMBER_SINT64_TYPE, &mut iv as *mut i64 as *mut c_void) != 0 {
+                                    sum += iv as f64;
+                                }
+                            }
+                        }
+                        if sum > 0.0 {
+                            *totals.entry(pid).or_insert(0.0) += sum;
+                        }
+                    }
+                    CFRelease(usage);
+                }
+            }
+            IOObjectRelease(client);
+        }
+        IOObjectRelease(clients);
+    }
+    true
+}
+
+/// Primes the monotonic per-PID CPU baseline inside Rust (`< 0.5 ms` on M5)
+/// so opening "Apps using CPU" produces real deltas immediately.
+#[no_mangle]
+pub unsafe extern "C" fn vrs_hw_proc_cpu_prime() -> u8 {
+    let mut guard = match cpu_delta_cache().lock() {
+        Ok(g) => g,
+        Err(_) => return 0,
+    };
+    let CpuDeltaCache {
+        ref mut time_ns,
+        ref mut samples,
+        ref mut pid_buf,
+    } = *guard;
+    let now = now_monotonic_ns();
+    if now == 0 {
+        return 0;
+    }
+    fill_cpu_map(pid_buf, samples);
+    *time_ns = now;
+    if samples.is_empty() { 0 } else { 1 }
+}
+
+/// Computes per-PID CPU% delta directly in Rust against the cached monotonic
+/// baseline, checks PID reuse via `ri_proc_start_abstime`, partially sorts
+/// top-`limit` rows in O(N), and avoids allocating a Swift dictionary.
+/// `*out_primed` is set to `1` when no valid baseline existed and this call
+/// only primed it (returning `0`).
+/// `*out_too_soon` is set to `1` when `now - prev < min_elapsed_ns`.
+#[no_mangle]
+pub unsafe extern "C" fn vrs_hw_proc_cpu_delta_top(
+    limit: usize,
+    min_pct: f64,
+    processor_count: u32,
+    min_elapsed_ns: u64,
+    max_age_ns: u64,
+    out_pids: *mut i32,
+    out_pcts: *mut f64,
+    out_starts: *mut u64,
+    out_primed: *mut u8,
+    out_too_soon: *mut u8,
+    cap: usize,
+) -> usize {
+    if !out_primed.is_null() {
+        *out_primed = 0;
+    }
+    if !out_too_soon.is_null() {
+        *out_too_soon = 0;
+    }
+    let want = limit.min(cap);
+    if out_pids.is_null() || out_pcts.is_null() || want == 0 || processor_count == 0 {
+        return 0;
+    }
+    let mut guard = match cpu_delta_cache().lock() {
+        Ok(g) => g,
+        Err(_) => return 0,
+    };
+    let now = now_monotonic_ns();
+    if now == 0 {
+        return 0;
+    }
+    if guard.time_ns > 0 && now >= guard.time_ns && (now - guard.time_ns) < min_elapsed_ns {
+        if !out_too_soon.is_null() {
+            *out_too_soon = 1;
+        }
+        return 0;
+    }
+    let prev_time = guard.time_ns;
+    let mut current: HashMap<i32, (u64, u64)> = HashMap::with_capacity(guard.samples.len().max(512));
+    fill_cpu_map(&mut guard.pid_buf, &mut current);
+    let prev_map = std::mem::replace(&mut guard.samples, current);
+    guard.time_ns = now;
+
+    if prev_time == 0 || now <= prev_time || (now - prev_time) > max_age_ns || prev_map.is_empty() {
+        if !out_primed.is_null() {
+            *out_primed = 1;
+        }
+        return 0;
+    }
+
+    let elapsed_ns = (now - prev_time) as f64;
+    let cores_f = processor_count as f64;
+    let mut rows: Vec<(i32, f64, u64)> = Vec::with_capacity(128);
+    for (&pid, &(cur_ns, cur_start)) in &guard.samples {
+        if let Some(&(prev_ns, prev_start)) = prev_map.get(&pid) {
+            if prev_start != 0 && cur_start != 0 && prev_start != cur_start {
+                continue;
+            }
+            if cur_ns <= prev_ns {
+                continue;
+            }
+            let pct = ((cur_ns - prev_ns) as f64 / elapsed_ns) * 100.0;
+            let clamped = if pct > cores_f * 100.0 { cores_f * 100.0 } else { pct };
+            if clamped >= min_pct {
+                rows.push((pid, clamped, cur_start));
+            }
+        }
+    }
+    if rows.len() > want {
+        rows.select_nth_unstable_by(want - 1, |a, b| b.1.total_cmp(&a.1));
+        rows.truncate(want);
+    }
+    rows.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
+    for (i, &(pid, pct, start)) in rows.iter().enumerate() {
+        *out_pids.add(i) = pid;
+        *out_pcts.add(i) = pct;
+        if !out_starts.is_null() {
+            *out_starts.add(i) = start;
+        }
+    }
+    rows.len()
+}
+
+/// Primes the monotonic per-PID GPU baseline inside Rust.
+#[no_mangle]
+pub unsafe extern "C" fn vrs_hw_proc_gpu_prime() -> u8 {
+    let mut guard = match gpu_delta_cache().lock() {
+        Ok(g) => g,
+        Err(_) => return 0,
+    };
+    let now = now_monotonic_ns();
+    if now == 0 {
+        return 0;
+    }
+    let ok = fill_gpu_map(&mut guard.samples);
+    if !ok {
+        return 0;
+    }
+    guard.time_ns = now;
+    1
+}
+
+/// Computes per-PID GPU% delta directly in Rust against the cached monotonic baseline.
+#[no_mangle]
+pub unsafe extern "C" fn vrs_hw_proc_gpu_delta_top(
+    limit: usize,
+    min_pct: f64,
+    min_elapsed_ns: u64,
+    max_age_ns: u64,
+    out_pids: *mut i32,
+    out_pcts: *mut f64,
+    out_primed: *mut u8,
+    out_too_soon: *mut u8,
+    cap: usize,
+) -> usize {
+    if !out_primed.is_null() {
+        *out_primed = 0;
+    }
+    if !out_too_soon.is_null() {
+        *out_too_soon = 0;
+    }
+    let want = limit.min(cap);
+    if out_pids.is_null() || out_pcts.is_null() || want == 0 {
+        return 0;
+    }
+    let mut guard = match gpu_delta_cache().lock() {
+        Ok(g) => g,
+        Err(_) => return 0,
+    };
+    let now = now_monotonic_ns();
+    if now == 0 {
+        return 0;
+    }
+    if guard.time_ns > 0 && now >= guard.time_ns && (now - guard.time_ns) < min_elapsed_ns {
+        if !out_too_soon.is_null() {
+            *out_too_soon = 1;
+        }
+        return 0;
+    }
+    let prev_time = guard.time_ns;
+    let mut current: HashMap<i32, f64> = HashMap::with_capacity(guard.samples.len().max(64));
+    if !fill_gpu_map(&mut current) {
+        return 0;
+    }
+    let prev_map = std::mem::replace(&mut guard.samples, current);
+    guard.time_ns = now;
+
+    if prev_time == 0 || now <= prev_time || (now - prev_time) > max_age_ns {
+        if !out_primed.is_null() {
+            *out_primed = 1;
+        }
+        return 0;
+    }
+    let elapsed_ns = (now - prev_time) as f64;
+    let mut rows: Vec<(i32, f64)> = Vec::with_capacity(32);
+    for (&pid, &cur_ns) in &guard.samples {
+        if let Some(&prev_ns) = prev_map.get(&pid) {
+            if cur_ns > prev_ns {
+                let pct = ((cur_ns - prev_ns) / elapsed_ns * 100.0).min(100.0);
+                if pct >= min_pct {
+                    rows.push((pid, pct));
+                }
+            }
+        }
+    }
+    if rows.len() > want {
+        rows.select_nth_unstable_by(want - 1, |a, b| b.1.total_cmp(&a.1));
+        rows.truncate(want);
+    }
+    rows.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
+    for (i, &(pid, pct)) in rows.iter().enumerate() {
+        *out_pids.add(i) = pid;
+        *out_pcts.add(i) = pct;
+    }
+    rows.len()
+}
 /// `proc_listallpids` + `proc_pid_rusage` in one crossing.
 #[no_mangle]
 pub unsafe extern "C" fn vrs_hw_proc_cpu_all(
@@ -1142,6 +1513,58 @@ mod tests {
             let mut bat = VrsBatterySnapshot::default();
             let bok = vrs_hw_battery_snapshot(&mut bat);
             assert!(bok == 0 || bok == 1);
+
+            assert_eq!(vrs_hw_proc_cpu_prime(), 1);
+            let mut dpids = [0i32; 16];
+            let mut dpcts = [0.0f64; 16];
+            let mut dstarts = [0u64; 16];
+            let mut primed = 9u8;
+            let mut too_soon = 9u8;
+            // Immediately after prime, min_elapsed_ns=5s should flag too_soon.
+            let _ = vrs_hw_proc_cpu_delta_top(
+                16,
+                0.0,
+                10,
+                5_000_000_000,
+                30_000_000_000,
+                dpids.as_mut_ptr(),
+                dpcts.as_mut_ptr(),
+                dstarts.as_mut_ptr(),
+                &mut primed,
+                &mut too_soon,
+                16,
+            );
+            assert_eq!(too_soon, 1);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            // Real short-window delta works with no Swift dictionary!
+            let _ = vrs_hw_proc_cpu_delta_top(
+                16,
+                0.0,
+                10,
+                1_000_000,
+                30_000_000_000,
+                dpids.as_mut_ptr(),
+                dpcts.as_mut_ptr(),
+                dstarts.as_mut_ptr(),
+                &mut primed,
+                &mut too_soon,
+                16,
+            );
+            assert_eq!(primed, 0);
+            assert_eq!(too_soon, 0);
+
+            let _ = vrs_hw_proc_gpu_prime();
+            let _ = vrs_hw_proc_gpu_delta_top(
+                8,
+                0.0,
+                1_000_000,
+                30_000_000_000,
+                dpids.as_mut_ptr(),
+                dpcts.as_mut_ptr(),
+                &mut primed,
+                &mut too_soon,
+                8,
+            );
         }
     }
 }

@@ -35,8 +35,9 @@ struct ProcessUsage: Identifiable, Equatable {
 }
 
 /// Answers "which apps are eating this resource?" for the panel's System
-/// section. CPU and GPU come from cumulative per-process counters sampled as
-/// deltas; memory uses `ps` to rank candidates before reading kernel footprint.
+/// section. CPU, GPU, and memory all run directly in Rust (`libproc` /
+/// `IOAccelerator` / CoreFoundation) with stateful monotonic baselines so
+/// opening a breakdown returns near-instantly without `/bin/ps` fork/exec.
 /// Helper processes are consolidated under the app responsible for them, so one
 /// app shows up once instead of as a pile of helper rows.
 final class ProcessUsageService {
@@ -89,16 +90,19 @@ final class ProcessUsageService {
              limit: Int,
              sampleInterval: TimeInterval = 2,
              cpuPercentage: Double? = nil,
-             gpuPercentage: Double? = nil) -> [ProcessUsage] {
+             gpuPercentage: Double? = nil,
+             allowShortBurst: Bool = false) -> [ProcessUsage] {
         switch kind {
         case .cpu:
             return topCPU(limit: limit,
                           sampleInterval: sampleInterval,
-                          aggregatePercentage: cpuPercentage)
+                          aggregatePercentage: cpuPercentage,
+                          allowShortBurst: allowShortBurst)
         case .gpu:
             return topGPU(limit: limit,
                           sampleInterval: sampleInterval,
-                          aggregatePercentage: gpuPercentage)
+                          aggregatePercentage: gpuPercentage,
+                          allowShortBurst: allowShortBurst)
         case .memory: return topMemory(limit: limit)
         case .energy:
             return topEnergy(limit: limit,
@@ -398,21 +402,67 @@ final class ProcessUsageService {
 
     // MARK: - CPU
 
-    private var previousCPUSample: (time: TimeInterval, perPid: [pid_t: UInt64])?
+    private var cpuPrimed = false
+    private var gpuPrimed = false
+    private var lastPrimeAttempt: TimeInterval = 0
+    private var cpuNeedsBurst = false
+    private var gpuNeedsBurst = false
     private let cpuSampleLock = NSLock()
+
+    /// Lightweight baseline prime invoked when the menu panel or Settings
+    /// appears (`< 0.8 ms` off main thread, zero cost when closed) so clicking
+    /// "Apps using CPU/GPU" returns live deltas immediately instead of waiting
+    /// for a full `monitorIntervalSeconds` tick.
+    func primeCPUGPUBaselines() {
+        let now = ProcessInfo.processInfo.systemUptime
+        cpuSampleLock.lock()
+        guard now - lastPrimeAttempt >= 0.4 else {
+            cpuSampleLock.unlock()
+            return
+        }
+        lastPrimeAttempt = now
+        let needCPU = !cpuPrimed || (cpuCache.map { now - $0.updatedAt > 20 } ?? true)
+        let needGPU = !gpuPrimed || (gpuCache.map { now - $0.updatedAt > 20 } ?? true)
+        cpuSampleLock.unlock()
+        guard needCPU || needGPU else { return }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self else { return }
+            if needCPU {
+                let ok = vrs_hw_proc_cpu_prime() == 1
+                self.cpuSampleLock.lock()
+                if ok { self.cpuPrimed = true }
+                self.cpuSampleLock.unlock()
+            }
+            if needGPU {
+                let ok = vrs_hw_proc_gpu_prime() == 1
+                self.cpuSampleLock.lock()
+                if ok { self.gpuPrimed = true }
+                self.cpuSampleLock.unlock()
+            }
+        }
+    }
+
+    /// True when a breakdown just primed its baseline (or is still within the
+    /// quick burst window) so UI callers trigger a 280 ms follow-up sample
+    /// instead of waiting for a 2 s / 5 s monitor tick.
+    func needsFastBurst(_ kind: BreakdownKind) -> Bool {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        switch kind {
+        case .cpu: return cpuNeedsBurst
+        case .gpu: return gpuNeedsBurst
+        case .energy: return cpuNeedsBurst || gpuNeedsBurst
+        case .memory, .network: return false
+        }
+    }
 
     func topCPU(limit: Int = 5,
                 sampleInterval: TimeInterval = 2,
-                aggregatePercentage: Double? = nil) -> [ProcessUsage] {
+                aggregatePercentage: Double? = nil,
+                allowShortBurst: Bool = false) -> [ProcessUsage] {
         let now = ProcessInfo.processInfo.systemUptime
-        let minimumInterval = max(0.5, sampleInterval * 0.8)
-
-        cpuSampleLock.lock()
-        let previousTime = previousCPUSample?.time
-        cpuSampleLock.unlock()
-        if let previousTime, now - previousTime < minimumInterval {
-            return cachedTop(.cpu, limit: limit, maxAge: staleCacheSeconds) ?? []
-        }
+        let minElapsedNs: UInt64 = allowShortBurst ? 180_000_000 : UInt64(max(0.25, sampleInterval * 0.4) * 1_000_000_000)
+        let maxAgeNs: UInt64 = UInt64(max(45, sampleInterval * 8) * 1_000_000_000)
 
         cacheLock.lock()
         if cpuLoading {
@@ -424,53 +474,67 @@ final class ProcessUsageService {
         cacheLock.unlock()
 
         let sampleStartedAt: UInt64? = AppFeature.killProcess.isAvailable ? mach_absolute_time() : nil
-        let current = Self.cpuTimePerPid()
-        cpuSampleLock.lock()
-        let previous = previousCPUSample
-        previousCPUSample = (now, current)
-        cpuSampleLock.unlock()
+        let rawLimit = rawProcessRowLimit(for: limit)
+        let processorCount = UInt32(max(1, ProcessInfo.processInfo.activeProcessorCount))
+        var pids = [Int32](repeating: 0, count: rawLimit)
+        var pcts = [Double](repeating: 0, count: rawLimit)
+        var starts = [UInt64](repeating: 0, count: rawLimit)
+        var primed: UInt8 = 0
+        var tooSoon: UInt8 = 0
+        let count = pids.withUnsafeMutableBufferPointer { pBuf in
+            pcts.withUnsafeMutableBufferPointer { pcBuf in
+                starts.withUnsafeMutableBufferPointer { sBuf in
+                    vrs_hw_proc_cpu_delta_top(
+                        rawLimit, 0.01, processorCount, minElapsedNs, maxAgeNs,
+                        pBuf.baseAddress, pcBuf.baseAddress, sBuf.baseAddress,
+                        &primed, &tooSoon, rawLimit
+                    )
+                }
+            }
+        }
 
-        guard let previous, now > previous.time,
-              now - previous.time < max(30, sampleInterval * 4) else {
+        if tooSoon == 1 {
+            cacheLock.lock()
+            let cached = limitedRows(cpuCache, limit: limit, now: now, maxAge: staleCacheSeconds)
+            cpuNeedsBurst = cached?.isEmpty ?? true
+            cpuLoading = false
+            cacheLock.unlock()
+            return cached ?? []
+        }
+
+        if primed == 1 {
+            cpuSampleLock.lock()
+            cpuPrimed = true
+            cpuSampleLock.unlock()
+            cacheLock.lock()
+            cpuNeedsBurst = true
+            cacheLock.unlock()
             return finishCPU(nil, limit: limit)
         }
 
-        let elapsed = now - previous.time
-        let processorCount = ProcessInfo.processInfo.activeProcessorCount
+        cpuSampleLock.lock()
+        cpuPrimed = true
+        cpuSampleLock.unlock()
+        cacheLock.lock()
+        cpuNeedsBurst = false
+        cacheLock.unlock()
+
         var rows: [ProcessUsage] = []
-        rows.reserveCapacity(current.count)
-        for (pid, total) in current {
-            guard let before = previous.perPid[pid] else { continue }
-            let percentage = MetricFormat.processCPUPercentage(previousNanoseconds: before,
-                                                                currentNanoseconds: total,
-                                                                elapsed: elapsed,
-                                                                processorCount: processorCount)
-            guard percentage >= 0.01 else { continue }
-            rows.append(ProcessUsage(pid: pid, name: "pid \(pid)", value: percentage))
+        rows.reserveCapacity(count)
+        var nameBuf = [UInt8](repeating: 0, count: 64)
+        for i in 0..<count {
+            let pid = pids[i]
+            let nLen = nameBuf.withUnsafeMutableBufferPointer { buf in
+                vrs_hw_proc_name(pid, buf.baseAddress, buf.count)
+            }
+            let fallback = nLen > 0
+                ? String(decoding: nameBuf[0..<nLen], as: UTF8.self)
+                : "pid \(pid)"
+            rows.append(ProcessUsage(pid: pid, name: fallback, value: pcts[i]))
         }
         return finishCPU(reconciledUsageRows(groupedByApp(rows, sampleStartedAt: sampleStartedAt),
                                              aggregatePercentage: aggregatePercentage),
                          limit: limit)
-    }
-
-    /// Cumulative user + system CPU nanoseconds for every process visible to
-    /// libproc, collected in one Rust crossing (`proc_listallpids` + `proc_pid_rusage`).
-    private static func cpuTimePerPid() -> [pid_t: UInt64] {
-        let cap = 4096
-        var pids = [Int32](repeating: 0, count: cap)
-        var ns = [UInt64](repeating: 0, count: cap)
-        let count = pids.withUnsafeMutableBufferPointer { pBuf in
-            ns.withUnsafeMutableBufferPointer { nBuf in
-                vrs_hw_proc_cpu_all(pBuf.baseAddress, nBuf.baseAddress, cap)
-            }
-        }
-        guard count > 0 else { return [:] }
-        var perPid: [pid_t: UInt64] = [:]
-        perPid.reserveCapacity(count)
-        for i in 0..<count {
-            perPid[pids[i]] = ns[i]
-        }
-        return perPid
     }
 
     // MARK: - Memory
@@ -665,24 +729,15 @@ final class ProcessUsageService {
 
     // MARK: - GPU
 
-    private var previousGPUSample: (time: TimeInterval, perPid: [pid_t: Double])?
-    private let gpuSampleLock = NSLock()
-
-    /// Per-process GPU share since the previous call. The first call after a
-    /// while only primes the baseline and returns [] — callers show a
-    /// "measuring" placeholder until the next tick.
+    /// Per-process GPU share since the previous call, computed directly in
+    /// Rust with a cached monotonic baseline and O(N) partial sort.
     func topGPU(limit: Int = 5,
                 sampleInterval: TimeInterval = 2,
-                aggregatePercentage: Double? = nil) -> [ProcessUsage] {
+                aggregatePercentage: Double? = nil,
+                allowShortBurst: Bool = false) -> [ProcessUsage] {
         let now = ProcessInfo.processInfo.systemUptime
-        let minimumInterval = max(0.5, sampleInterval * 0.8)
-
-        gpuSampleLock.lock()
-        let previousTime = previousGPUSample?.time
-        gpuSampleLock.unlock()
-        if let previousTime, now - previousTime < minimumInterval {
-            return cachedTop(.gpu, limit: limit, maxAge: staleCacheSeconds) ?? []
-        }
+        let minElapsedNs: UInt64 = allowShortBurst ? 180_000_000 : UInt64(max(0.25, sampleInterval * 0.4) * 1_000_000_000)
+        let maxAgeNs: UInt64 = UInt64(max(45, sampleInterval * 8) * 1_000_000_000)
 
         cacheLock.lock()
         if gpuLoading {
@@ -694,23 +749,56 @@ final class ProcessUsageService {
         cacheLock.unlock()
 
         let sampleStartedAt: UInt64? = AppFeature.killProcess.isAvailable ? mach_absolute_time() : nil
-        let current = Self.gpuTimePerPid()
-        gpuSampleLock.lock()
-        let previous = previousGPUSample
-        previousGPUSample = (now, current)
-        gpuSampleLock.unlock()
+        let rawLimit = rawProcessRowLimit(for: limit)
+        var pids = [Int32](repeating: 0, count: rawLimit)
+        var pcts = [Double](repeating: 0, count: rawLimit)
+        var primed: UInt8 = 0
+        var tooSoon: UInt8 = 0
+        let count = pids.withUnsafeMutableBufferPointer { pBuf in
+            pcts.withUnsafeMutableBufferPointer { pcBuf in
+                vrs_hw_proc_gpu_delta_top(
+                    rawLimit, 0.05, minElapsedNs, maxAgeNs,
+                    pBuf.baseAddress, pcBuf.baseAddress,
+                    &primed, &tooSoon, rawLimit
+                )
+            }
+        }
+        if tooSoon == 1 {
+            cacheLock.lock()
+            let cached = limitedRows(gpuCache, limit: limit, now: now, maxAge: staleCacheSeconds)
+            gpuNeedsBurst = cached?.isEmpty ?? true
+            gpuLoading = false
+            cacheLock.unlock()
+            return cached ?? []
+        }
+        if primed == 1 {
+            cpuSampleLock.lock()
+            gpuPrimed = true
+            cpuSampleLock.unlock()
+            cacheLock.lock()
+            gpuNeedsBurst = true
+            cacheLock.unlock()
+            return finishGPU(nil, limit: limit)
+        }
+        cpuSampleLock.lock()
+        gpuPrimed = true
+        cpuSampleLock.unlock()
+        cacheLock.lock()
+        gpuNeedsBurst = false
+        cacheLock.unlock()
 
-        guard let previous, now > previous.time,
-              now - previous.time < max(30, sampleInterval * 4) // stale baseline => re-prime
-        else { return finishGPU(nil, limit: limit) }
-
-        let elapsedNs = (now - previous.time) * 1_000_000_000
         var rows: [ProcessUsage] = []
-        for (pid, total) in current {
-            guard let before = previous.perPid[pid], total > before else { continue }
-            let percent = (total - before) / elapsedNs * 100
-            guard percent >= 0.05 else { continue }
-            rows.append(ProcessUsage(pid: pid, name: "pid \(pid)", value: min(percent, 100)))
+        rows.reserveCapacity(count)
+        var nameBuf = [UInt8](repeating: 0, count: 64)
+        for i in 0..<count {
+            let pid = pids[i]
+            let nLen = nameBuf.withUnsafeMutableBufferPointer { buf in
+                vrs_hw_proc_name(pid, buf.baseAddress, buf.count)
+            }
+            let fallback = nLen > 0
+                ? String(decoding: nameBuf[0..<nLen], as: UTF8.self)
+                : "pid \(pid)"
+            rows.append(ProcessUsage(pid: pid, name: fallback, value: pcts[i]))
         }
         let groupedRows = reconciledUsageRows(groupedByApp(rows, sampleStartedAt: sampleStartedAt),
                                                aggregatePercentage: aggregatePercentage)

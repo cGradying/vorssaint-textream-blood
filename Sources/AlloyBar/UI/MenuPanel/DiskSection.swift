@@ -3,6 +3,7 @@
 
 import AppKit
 import SwiftUI
+import VorssaintBloodCore
 
 struct DiskSection: View {
     @ObservedObject private var l10n = L10n.shared
@@ -214,7 +215,13 @@ struct DiskSection: View {
                 blockHeader(l10n.s.monitorItemDiskUsage, editing: editing, visible: $diskUsage)
                 VStack(alignment: .leading, spacing: 5) {
                     diskTitleRow(disk)
-                    DiskUsageBar(fraction: disk.usedFraction)
+                    DiskSectorMapCard(
+                        usedBytes: disk.usedBytes,
+                        purgeableBytes: disk.purgeableBytes ?? 0,
+                        totalBytes: disk.totalBytes,
+                        readRate: disk.readBytesPerSec ?? 0,
+                        writeRate: disk.writeBytesPerSec ?? 0
+                    )
                     HStack(spacing: 6) {
                         Text("\(MetricFormat.percent(disk.usedFraction)) \(l10n.s.diskUsed)")
                         Spacer()
@@ -565,6 +572,99 @@ private struct DiskSelectorEjectButton: View {
         case .ready: return readyHelp
         case .failed: return failedHelp
         case .none: return idleHelp
+        }
+    }
+}
+
+/// Unique NVMe sector/block allocation map powered by Blood
+/// `vcore_metric_disk_blocks`, with active R/W LED pulse indicators.
+private struct DiskSectorMapCard: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    let usedBytes: UInt64
+    let purgeableBytes: UInt64
+    let totalBytes: UInt64
+    let readRate: Double
+    let writeRate: Double
+
+    private let slots = 24
+
+    private var blocks: (used: Int, purgeable: Int) {
+        var pair: (UInt64, UInt64) = (0, 0)
+        let ok = withUnsafeMutableBytes(of: &pair) { raw -> UInt8 in
+            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt64.self) else { return 0 }
+            return vcore_metric_disk_blocks(usedBytes, purgeableBytes, totalBytes, UInt64(slots), ptr, 2)
+        }
+        guard ok == 1 else { return (0, 0) }
+        return (Int(pair.0), Int(pair.1))
+    }
+
+    private var activeColor: Color {
+        let fraction = totalBytes > 0 ? Double(usedBytes) / Double(totalBytes) : 0
+        if MenuBarMetricAppearance.current == .arch {
+            let hex = MenuBarUsageBarSupport.currentColorHex(for: MenuBarUsageBarSupport.currentLevel(for: fraction))
+            let rgb = MenuBarUsageBarSupport.rgb(for: hex, fallback: MenuBarUsageBarSupport.defaultNormalColor)
+            return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+        }
+        switch fraction {
+        case ..<0.75: return .accentColor
+        case ..<0.9: return PanelMetricColor.yellow(for: colorScheme)
+        default: return PanelMetricColor.red(for: colorScheme)
+        }
+    }
+
+    var body: some View {
+        let b = blocks
+        let purgeColor = PanelMetricColor.yellow(for: colorScheme).opacity(0.85)
+        let rActive = readRate > 4096
+        let wActive = writeRate > 4096
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 1.8) {
+                ForEach(0..<slots, id: \.self) { idx in
+                    let isUsed = idx < b.used
+                    let isPurge = !isUsed && idx < b.used + b.purgeable
+                    RoundedRectangle(cornerRadius: 0.7, style: .continuous)
+                        .fill(isUsed ? activeColor : (isPurge ? purgeColor : Color.primary.opacity(0.08)))
+                        .frame(height: 11)
+                        .overlay {
+                            if isPurge {
+                                RoundedRectangle(cornerRadius: 0.7, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.5)
+                            }
+                        }
+                }
+            }
+            .padding(3.5)
+            .background(Color.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.35 : 0.12), lineWidth: 0.65)
+            )
+            .animation(reduceMotion ? nil : .interpolatingSpring(stiffness: 240, damping: 24),
+                       value: "\(b.used)-\(b.purgeable)")
+
+            HStack(spacing: 6) {
+                Text("0%")
+                Spacer()
+                ioLed("R", active: rActive, color: activeColor)
+                ioLed("W", active: wActive, color: PanelMetricColor.pink(for: colorScheme))
+                Spacer()
+                Text("100%")
+            }
+            .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
+            .foregroundStyle(.tertiary)
+        }
+    }
+
+    private func ioLed(_ tag: String, active: Bool, color: Color) -> some View {
+        HStack(spacing: 2.5) {
+            RoundedRectangle(cornerRadius: 0.7, style: .continuous)
+                .fill(active ? color : Color.primary.opacity(0.14))
+                .frame(width: 4.5, height: 4.5)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: active)
+            Text(tag)
+                .foregroundStyle(active ? color : .secondary)
         }
     }
 }

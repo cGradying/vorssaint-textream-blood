@@ -237,6 +237,7 @@ struct PowerSection: View {
     @ViewBuilder
     private func batteryUsageRow(editing: Bool) -> some View {
         if let charge = monitor.snapshot.power?.chargePercent {
+            let power = monitor.snapshot.power
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Image(systemName: batteryUsageSymbol)
@@ -249,18 +250,26 @@ struct PowerSection: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .frame(width: 52, alignment: .leading)
-                    UsageBar(fraction: Double(charge) / 100, tint: chargeTint(charge))
+                    ArchBatteryCellView(
+                        charge: charge,
+                        isCharging: power?.isCharging ?? false,
+                        externalConnected: power?.externalConnected ?? false,
+                        batteryWatts: power?.batteryWatts,
+                        healthPercent: power?.healthPercent,
+                        tint: chargeTint(charge)
+                    )
                     Text("\(charge)%")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
-                        .frame(width: 38, alignment: .trailing)
+                        .foregroundStyle(chargeTint(charge))
+                        .frame(width: 36, alignment: .trailing)
                     if editing {
                         PanelInlineHideButton(isVisible: $showCharge)
                     }
                 }
                 if graphBattery, monitor.snapshot.batteryHistory.count >= 2 {
                     Sparkline(values: monitor.snapshot.batteryHistory,
-                              color: PanelMetricColor.green(for: colorScheme),
+                              color: chargeTint(charge),
                               maxValue: 1,
                               showsZeroBaseline: true)
                         .frame(height: 30)
@@ -319,6 +328,11 @@ struct PowerSection: View {
     private func chargeTint(_ charge: Int) -> Color {
         if charge < 20 { return PanelMetricColor.red(for: colorScheme) }
         if charge < 40 { return PanelMetricColor.yellow(for: colorScheme) }
+        if MenuBarMetricAppearance.current == .arch {
+            let hex = MenuBarUsageBarSupport.currentColorHex(for: .normal)
+            let rgb = MenuBarUsageBarSupport.rgb(for: hex, fallback: MenuBarUsageBarSupport.defaultNormalColor)
+            return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+        }
         return PanelMetricColor.green(for: colorScheme)
     }
 
@@ -369,6 +383,77 @@ struct PowerSection: View {
                 PanelInlineHideButton(isVisible: visible)
             }
         }
+    }
+}
+
+/// Hardware-style segmented battery cell indicator with positive terminal nub
+/// and a restrained 12fps charging shimmer gated strictly to `isCharging && !reduceMotion`.
+private struct ArchBatteryCellView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    let charge: Int
+    let isCharging: Bool
+    let externalConnected: Bool
+    let batteryWatts: Double?
+    let healthPercent: Double?
+    let tint: Color
+
+    private let cellCount = 10
+
+    var body: some View {
+        let clamped = max(0, min(100, charge))
+        let lit = Int((Double(clamped) / 100.0 * Double(cellCount)).rounded())
+        TimelineView(.animation(minimumInterval: 1.0 / 12.0, paused: reduceMotion || !isCharging)) { context in
+            let phase = isCharging && !reduceMotion
+                ? Int(context.date.timeIntervalSinceReferenceDate * 6.0) % max(1, cellCount + 2)
+                : -10
+            HStack(spacing: 2) {
+                HStack(spacing: 1.8) {
+                    ForEach(0..<cellCount, id: \.self) { idx in
+                        let isLit = idx < lit || (isCharging && idx == lit && clamped < 100 && (phase % 2 == 0))
+                        let waveBoost: Double = (isCharging && idx < lit && abs(idx - phase) <= 1) ? 1.0 : 0.78
+                        RoundedRectangle(cornerRadius: 0.9, style: .continuous)
+                            .fill(isLit ? tint.opacity(waveBoost) : Color.primary.opacity(0.09))
+                            .frame(height: 8.5)
+                    }
+                }
+                .padding(2.2)
+                .background(Color.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 3.0, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 3.0, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.55 : 0.24), lineWidth: 0.8)
+                )
+                .overlay {
+                    if isCharging {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 7.5, weight: .black))
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.65), radius: 1, y: 0.5)
+                    }
+                }
+                // Positive terminal nub
+                RoundedRectangle(cornerRadius: 0.8, style: .continuous)
+                    .fill(Color.primary.opacity(contrast == .increased ? 0.55 : 0.28))
+                    .frame(width: 2.2, height: 5.5)
+            }
+            .animation(reduceMotion ? nil : .interpolatingSpring(stiffness: 260, damping: 24), value: lit)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(clamped)%")
+        .help(tooltipText(clamped))
+    }
+
+    private func tooltipText(_ clamped: Int) -> String {
+        var parts = ["\(clamped)%"]
+        if let w = batteryWatts {
+            parts.append(String(format: "%+.1fW", locale: MetricFormat.locale, w))
+        } else if externalConnected {
+            parts.append("AC")
+        }
+        if let h = healthPercent {
+            parts.append("Health \(Int(h.rounded()))%")
+        }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -439,11 +524,18 @@ private struct EnergyAppsBreakdown: View {
         let currentRequest = requestID
         let interval = Double(Defaults.sanitizedMonitorInterval(monitorInterval))
         DispatchQueue.global(qos: .utility).async {
-            let result = ProcessUsageService.shared.top(.energy, limit: 15, sampleInterval: interval)
+            let result = ProcessUsageService.shared.top(.energy, limit: 15, sampleInterval: interval, allowShortBurst: true)
+            let needsBurst = result.isEmpty && ProcessUsageService.shared.needsFastBurst(.energy)
             DispatchQueue.main.async {
                 guard expanded, requestID == currentRequest else { return }
-                loading = false
+                loading = result.isEmpty && needsBurst
                 if !result.isEmpty || rows.isEmpty { rows = result }
+                if result.isEmpty && needsBurst {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+                        guard expanded, requestID == currentRequest else { return }
+                        refresh()
+                    }
+                }
             }
         }
     }

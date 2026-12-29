@@ -2326,6 +2326,10 @@ def main():
         if line not in prefix:
             raise ValueError("Expected the unrelated activity state in blockSegments")
         prefix = prefix.replace(line, "")
+    battery_body = battery_body.replace(
+        "                    if usesArch {\n                        groups.append([.archBatteryBlock(percent: charge,\n                                                         isCharging: snapshot.power?.isCharging ?? false,\n                                                         externalConnected: snapshot.power?.externalConnected ?? false,\n                                                         warning: batteryWarning(for: snapshot.power),\n                                                         style: style)])\n                    } else {\n                        groups.append([.batteryBlock(percent: charge,\n                                                     isCharging: snapshot.power?.isCharging ?? false,\n                                                     externalConnected: snapshot.power?.externalConnected ?? false,\n                                                     warning: batteryWarning(for: snapshot.power),\n                                                     style: style)])\n                    }\n",
+        "                    groups.append([.batteryBlock(percent: charge,\n                                                 isCharging: snapshot.power?.isCharging ?? false,\n                                                 externalConnected: snapshot.power?.externalConnected ?? false,\n                                                 warning: batteryWarning(for: snapshot.power),\n                                                 style: style)])\n"
+    )
     battery_segments = (prefix + switch + battery_case + battery_body
                         + "            }\n        }\n        return blockJoined(groups, style: style)\n    }\n#sourceLocation()\n")
     battery_warning = declaration(renderer, "    private static func batteryWarning(")
@@ -2336,8 +2340,8 @@ def main():
     spacing = "Sources/AlloyBar/App/MenuBarSpacingSupport.swift"
     attr_fn = declaration(renderer, "    static func attributed(")
     attr_fn = attr_fn.replace(
-        "            case let .archBlock(label, fraction, coreUsage, superCount, style, pressure):\n                result.append(archBlockAttachment(label: label,\n                                                  fraction: fraction,\n                                                  coreUsage: coreUsage,\n                                                  superCount: superCount,\n                                                  style: style,\n                                                  pressure: pressure))\n",
-        "            case .archBlock:\n                break\n"
+        "            case let .archBlock(label, fraction, coreUsage, superCount, style, pressure):\n                result.append(archBlockAttachment(label: label,\n                                                  fraction: fraction,\n                                                  coreUsage: coreUsage,\n                                                  superCount: superCount,\n                                                  style: style,\n                                                  pressure: pressure))\n            case let .archBatteryBlock(percent, isCharging, externalConnected, warning, style):\n                result.append(archBatteryBlockAttachment(percent: percent,\n                                                         isCharging: isCharging,\n                                                         externalConnected: externalConnected,\n                                                         warning: warning,\n                                                         style: style))\n",
+        "            case .archBlock, .archBatteryBlock:\n                break\n"
     )
     write("MenuBarBatteryWarning.swift", "import AppKit\nextension MenuBarBatteryWarningTests {\n"
           + declaration("Sources/AlloyBar/Services/SystemMonitor/SystemMonitor.swift", "enum MemoryPressure {")

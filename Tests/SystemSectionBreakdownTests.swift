@@ -11,18 +11,31 @@ enum SystemSectionBreakdownTests {
         enum QoS { case utility }
         static let main = Worker()
         static func global(qos: QoS) -> Worker { main }
-        struct Worker { func async(execute work: () -> Void) { work() } }
+        struct Worker {
+            func async(execute work: () -> Void) { work() }
+            func asyncAfter(deadline: DispatchTime, execute work: () -> Void) { work() }
+        }
     }
     final class ProcessUsageService {
         static let shared = ProcessUsageService()
         var calls: [BreakdownKind] = []
         var rows = ["app"]
         var cached: [String]?
+        var burstRemaining = 0
+        var lastNeededBurst = false
         func top(_ kind: BreakdownKind, limit: Int, sampleInterval: TimeInterval,
-                 cpuPercentage: Double?, gpuPercentage: Double?) -> [String] {
+                 cpuPercentage: Double?, gpuPercentage: Double?,
+                 allowShortBurst: Bool = false) -> [String] {
             calls.append(kind)
+            if burstRemaining > 0 {
+                burstRemaining -= 1
+                lastNeededBurst = true
+                return []
+            }
+            lastNeededBurst = false
             return rows
         }
+        func needsFastBurst(_ kind: BreakdownKind) -> Bool { lastNeededBurst }
         func cachedTop(_ kind: BreakdownKind, limit: Int) -> [String]? { cached }
     }
     class Fixture {
@@ -38,6 +51,7 @@ enum SystemSectionBreakdownTests {
         var breakdownRows: [String] = []
         var breakdownIsLoading = false
         var lastBreakdownRefresh = Date.distantPast
+        var breakdownSerial = 0
     }
 
     static func run(_ suite: TestSuite) {
@@ -70,5 +84,13 @@ enum SystemSectionBreakdownTests {
         section.toggleCPUApps()
         suite.expect(section.cpuAppsExpanded && section.breakdownRows.isEmpty,
                      "reopening the folded CPU apps list never shows rows kept while it was folded")
+        ProcessUsageService.shared.rows = ["burst-app"]
+        ProcessUsageService.shared.burstRemaining = 1
+        ProcessUsageService.shared.calls = []
+        section.refreshBreakdown(burst: true)
+        suite.expect(ProcessUsageService.shared.calls == [.cpu, .cpu] && section.breakdownRows == ["burst-app"],
+                     "a primed empty CPU breakdown retries via the fast burst path")
+        ProcessUsageService.shared.burstRemaining = 0
+        ProcessUsageService.shared.lastNeededBurst = false
     }
 }

@@ -172,11 +172,17 @@ struct MenuBarMetricsPreview: View {
                           fraction: fraction,
                           style: style,
                           pressure: pressure)
-        case let .archBlock(label, fraction, _, _, _, pressure):
-            usageBarBlock(label: label,
-                          fraction: fraction,
-                          style: .dense,
-                          pressure: pressure)
+        case let .archBlock(label, fraction, coreUsage, superCount, _, pressure):
+            archBlockPreview(label: label,
+                             fraction: fraction,
+                             coreUsage: coreUsage,
+                             superCount: superCount,
+                             pressure: pressure)
+        case let .archBatteryBlock(percent, isCharging, externalConnected, warning, _):
+            archBatteryPreview(percent: percent,
+                               isCharging: isCharging,
+                               externalConnected: externalConnected,
+                               warning: warning)
         case let .networkBlock(down, up, style):
             let rows = networkUploadFirst ? [("↑", up), ("↓", down)] : [("↓", down), ("↑", up)]
             VStack(alignment: .trailing, spacing: -0.6) {
@@ -262,6 +268,148 @@ struct MenuBarMetricsPreview: View {
             }
         }
         .foregroundStyle(.white)
+        .fixedSize(horizontal: true, vertical: true)
+    }
+
+    private func archBlockPreview(label: String,
+                                  fraction: Double?,
+                                  coreUsage: [Double?],
+                                  superCount: Int,
+                                  pressure: MemoryPressure?) -> some View {
+        let clamped = fraction.map(MenuBarUsageBarSupport.clampedFraction)
+        let pctText = clamped.map { "\(Int(($0 * 100).rounded()))%" } ?? "--"
+        let tint = clamped.map(usageBarColor(for:)) ?? .white.opacity(0.55)
+        let hasCores = label == "CPU" && coreUsage.count >= 2 && coreUsage.contains { $0 != nil }
+        return HStack(spacing: 4) {
+            Text(label)
+                .font(.system(size: 7.2, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.74))
+            if let pressure {
+                Circle()
+                    .fill(dotColor(pressure))
+                    .frame(width: 4, height: 4)
+            }
+            if hasCores {
+                HStack(spacing: 1.0) {
+                    ForEach(0..<min(16, coreUsage.count), id: \.self) { i in
+                        if superCount > 0 && i == superCount {
+                            Rectangle().fill(Color.white.opacity(0.24)).frame(width: 0.5, height: 10.0).padding(.horizontal, 1.5)
+                        }
+                        let lit = coreUsage[i].map { Int((MenuBarUsageBarSupport.clampedFraction($0) * 4.0).rounded()) } ?? 0
+                        let coreCol = coreUsage[i].map(usageBarColor(for:)) ?? .white.opacity(0.2)
+                        VStack(spacing: 1.0) {
+                            ForEach((0..<4).reversed(), id: \.self) { r in
+                                RoundedRectangle(cornerRadius: 0.4)
+                                    .fill(r < lit ? coreCol.opacity(0.72 + 0.28 * Double(r + 1) / 4.0) : Color.white.opacity(0.11))
+                                    .frame(width: 2.0, height: 2.0)
+                            }
+                        }
+                    }
+                }
+            } else if label == "RAM" {
+                let lit = clamped.map { Int(($0 * 8.0).rounded()) } ?? 0
+                HStack(spacing: 1.0) {
+                    ForEach(0..<4, id: \.self) { c in
+                        VStack(spacing: 1.0) {
+                            ForEach((0..<2).reversed(), id: \.self) { r in
+                                let slot = c * 2 + r
+                                RoundedRectangle(cornerRadius: 0.55)
+                                    .fill(slot < lit ? tint.opacity(r == 1 ? 1.0 : 0.8) : Color.white.opacity(0.12))
+                                    .frame(width: 3.0, height: 4.0)
+                            }
+                        }
+                    }
+                }
+            } else if label == "DSK" {
+                let lit = clamped.map { Int(($0 * 6.0).rounded()) } ?? 0
+                VStack(spacing: 1.4) {
+                    HStack(spacing: 1.0) {
+                        ForEach(0..<6, id: \.self) { s in
+                            RoundedRectangle(cornerRadius: 0.4)
+                                .fill(s < lit ? tint : Color.white.opacity(0.12))
+                                .frame(width: 2.5, height: 6.2)
+                        }
+                    }
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(Color.white.opacity(0.18)).frame(width: 20, height: 1.2)
+                        Rectangle().fill(tint.opacity(0.55)).frame(width: 20 * CGFloat(lit) / 6.0, height: 1.2)
+                    }
+                }
+            } else {
+                let lit = clamped.map { Int(($0 * 8.0).rounded()) } ?? 0
+                VStack(spacing: 1.0) {
+                    ForEach((0..<2).reversed(), id: \.self) { r in
+                        HStack(spacing: 1.0) {
+                            ForEach(0..<4, id: \.self) { c in
+                                let slot = r * 4 + c
+                                RoundedRectangle(cornerRadius: 0.45)
+                                    .fill(slot < lit ? tint : Color.white.opacity(0.12))
+                                    .frame(width: 3.0, height: 3.0)
+                            }
+                        }
+                    }
+                }
+            }
+            Text(pctText)
+                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(tint)
+                .frame(minWidth: 22, alignment: .trailing)
+        }
+        .padding(.horizontal, 5)
+        .frame(height: 18)
+        .background(Color(red: 0.055, green: 0.075, blue: 0.085).opacity(0.84), in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                .strokeBorder(clamped.map { MenuBarUsageBarSupport.currentLevel(for: $0) == .normal ? Color.white.opacity(0.22) : tint.opacity(0.72) } ?? Color.white.opacity(0.18),
+                              lineWidth: 0.8)
+        )
+        .fixedSize(horizontal: true, vertical: true)
+    }
+
+    private func archBatteryPreview(percent: Int,
+                                    isCharging: Bool,
+                                    externalConnected: Bool,
+                                    warning: BatteryWarning) -> some View {
+        let clamped = max(0, min(100, percent))
+        let normalHex = MenuBarUsageBarSupport.currentColorHex(for: .normal)
+        let rgb = MenuBarUsageBarSupport.rgb(for: normalHex, fallback: MenuBarUsageBarSupport.defaultNormalColor)
+        let tint: Color = MenuBarRenderer.nsColor(for: warning).map { Color(nsColor: $0) }
+            ?? (clamped < 20 ? .red : (clamped < 40 ? .orange : Color(red: rgb.red, green: rgb.green, blue: rgb.blue)))
+        let lit = Int((Double(clamped) / 100.0 * 5.0).rounded())
+        return HStack(spacing: 4) {
+            HStack(spacing: 0.6) {
+                HStack(spacing: 0.9) {
+                    ForEach(0..<5, id: \.self) { i in
+                        RoundedRectangle(cornerRadius: 0.45)
+                            .fill((i < lit || (clamped > 0 && i == 0)) ? tint : Color.white.opacity(0.12))
+                            .frame(width: 2.2, height: 5.8)
+                    }
+                }
+                .padding(1.5)
+                .overlay(RoundedRectangle(cornerRadius: 1.8).strokeBorder(Color.white.opacity(0.45), lineWidth: 0.85))
+                .overlay {
+                    if isCharging {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 6.5, weight: .black))
+                            .foregroundStyle(.white)
+                    } else if externalConnected {
+                        Circle().fill(Color.white.opacity(0.9)).frame(width: 2.2, height: 2.2)
+                    }
+                }
+                RoundedRectangle(cornerRadius: 0.6).fill(Color.white.opacity(0.48)).frame(width: 1.5, height: 4.0)
+            }
+            Text("\(clamped)%")
+                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(tint)
+                .frame(minWidth: 22, alignment: .trailing)
+        }
+        .padding(.horizontal, 5)
+        .frame(height: 18)
+        .background(Color(red: 0.055, green: 0.075, blue: 0.085).opacity(0.84), in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                .strokeBorder(warning == .none ? Color.white.opacity(0.22) : tint.opacity(0.75), lineWidth: 0.8)
+        )
         .fixedSize(horizontal: true, vertical: true)
     }
 
