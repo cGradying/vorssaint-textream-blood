@@ -1031,16 +1031,6 @@ enum MenuBarRenderer {
         return image
     }
 
-    private static func snapHalf(_ value: CGFloat) -> CGFloat {
-        (value * 2.0).rounded() / 2.0
-    }
-
-    /// Centers uppercase ASCII text / digits vertically by cap-height (not full
-    /// line box), eliminating the 1–2 px upward drift inside Arch menu bar pills.
-    private static func capCenteredDrawY(height: CGFloat, font: NSFont) -> CGFloat {
-        (height - font.capHeight) / 2.0 + font.descender
-    }
-
     private static func archBlockAttachment(label: String,
                                             fraction: Double?,
                                             coreUsage: [Double?],
@@ -1053,25 +1043,24 @@ enum MenuBarRenderer {
                                             diskWriting: Bool,
                                             style: MenuBarBlockStyle,
                                             pressure: MemoryPressure?) -> NSAttributedString {
-        let image = archBlockImage(label: label,
-                                   fraction: fraction,
-                                   coreUsage: coreUsage,
-                                   superCount: superCount,
-                                   gpuHistory: gpuHistory,
-                                   memSegments: memSegments,
-                                   diskUsed: diskUsed,
-                                   diskPurge: diskPurge,
-                                   diskReading: diskReading,
-                                   diskWriting: diskWriting,
-                                   style: style,
-                                   pressure: pressure)
-        let attachment = NSTextAttachment()
-        attachment.image = image
-        // Center image mathematically on statusFont's mid-line (+4.38pt at 11.6pt).
-        let centerY: CGFloat = 4.38
-        attachment.bounds = NSRect(origin: NSPoint(x: 0, y: centerY - image.size.height / 2.0 + legacyBlockAttachmentNudge),
-                                   size: image.size)
-        return NSAttributedString(attachment: attachment)
+        let hasCores = label == "CPU" && coreUsage.count >= 2 && coreUsage.contains { $0 != nil }
+        let meter: MenuBarStrip.Meter = hasCores ? .cores : label == "RAM" ? .banks : label == "DSK" ? .sectors : .waterfall
+        var reading = archReading(label: label, meter: meter,
+                                  fraction: fraction.map(MenuBarUsageBarSupport.clampedFraction), style: style)
+        switch meter {
+        case .cores:
+            reading.detail = coreUsage
+            reading.firstCluster = superCount
+        case .banks:
+            reading.detail = memSegments.map(Double.init)
+        case .sectors:
+            reading.detail = [Double(diskUsed), Double(diskPurge), diskReading ? 1 : 0, diskWriting ? 1 : 0]
+        case .waterfall, .battery:
+            let samples = gpuHistory.isEmpty ? [reading.fraction] : gpuHistory.suffix(8).map(MenuBarUsageBarSupport.clampedFraction)
+            reading.detail = Array(repeating: nil, count: 8 - samples.count) + samples
+        }
+        reading.dot = pressure.map { archColor(nsColor(for: $0)) }
+        return archAttachment(reading)
     }
 
     private static func archBatteryBlockAttachment(percent: Int,
@@ -1079,419 +1068,49 @@ enum MenuBarRenderer {
                                                    externalConnected: Bool,
                                                    warning: BatteryWarning,
                                                    style: MenuBarBlockStyle) -> NSAttributedString {
-        let image = archBatteryBlockImage(percent: percent,
-                                          isCharging: isCharging,
-                                          externalConnected: externalConnected,
-                                          warning: warning,
-                                          style: style)
+        let clamped = max(0, min(100, percent))
+        var reading = archReading(label: "BAT", meter: .battery, fraction: Double(clamped) / 100, style: style)
+        if let color = nsColor(for: warning) ?? (clamped < 20 ? .systemRed : clamped < 40 ? .systemOrange : nil) {
+            reading.colors[0] = archColor(color)
+        }
+        reading.charging = isCharging
+        reading.plugged = externalConnected
+        reading.warning = warning != .none
+        return archAttachment(reading)
+    }
+
+    private static func archReading(label: String, meter: MenuBarStrip.Meter, fraction: Double?,
+                                    style: MenuBarBlockStyle) -> MenuBarStrip.Reading {
+        let defaults = UserDefaults.standard
+        let thresholds = MenuBarUsageBarSupport.thresholds(
+            medium: defaults.integer(forKey: DefaultsKey.menuBarUsageBarMediumThreshold),
+            high: defaults.integer(forKey: DefaultsKey.menuBarUsageBarHighThreshold))
+        let colors = [MenuBarUsageBarSupport.Level.normal, .elevated, .critical].map {
+            archColor(usageBarColor(hex: MenuBarUsageBarSupport.currentColorHex(for: $0)))
+        }
+        return MenuBarStrip.Reading(label: label, meter: meter, fraction: fraction, isLarge: style == .readable,
+                                    colors: colors, mediumPercent: thresholds.medium, highPercent: thresholds.high)
+    }
+
+    private static func archColor(_ color: NSColor) -> UInt32 {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return 0xFFFFFF }
+        return [rgb.redComponent, rgb.greenComponent, rgb.blueComponent].reduce(0) {
+            $0 << 8 | UInt32((min(1, max(0, $1)) * 255).rounded())
+        }
+    }
+
+    /// The pill's placeholder, or its text should the native kernels fail.
+    private static func archAttachment(_ reading: MenuBarStrip.Reading) -> NSAttributedString {
+        guard let image = MenuBarStrip.pill(for: reading)?.image else {
+            return NSAttributedString(string: "\(reading.label) \(reading.valueText)")
+        }
         let attachment = NSTextAttachment()
         attachment.image = image
+        // Center image mathematically on statusFont's mid-line (+4.38pt at 11.6pt).
         let centerY: CGFloat = 4.38
         attachment.bounds = NSRect(origin: NSPoint(x: 0, y: centerY - image.size.height / 2.0 + legacyBlockAttachmentNudge),
                                    size: image.size)
         return NSAttributedString(attachment: attachment)
-    }
-
-    /// Arch / Waybar / btop-inspired menu bar pill where every pixel box
-    /// encodes live telemetry (exact cap-height text centering and 1.0pt grid):
-    /// - `CPU`: 4-row stacked square pixel boxes per core (`4S | 6E` cluster split)
-    /// - `GPU`: 8×4 rolling load waterfall (oldest left, newest right, recency-faded)
-    /// - `RAM`: 8×2 (16-cell) proportional App / Wired / Compressed / Cached matrix
-    /// - `DSK`: 8×2 (16-cell) Used / Purgeable matrix `|` stacked live R/W I/O LEDs
-    private static func archBlockImage(label: String,
-                                       fraction: Double?,
-                                       coreUsage: [Double?],
-                                       superCount: Int,
-                                       gpuHistory: [Double],
-                                       memSegments: [Int],
-                                       diskUsed: Int,
-                                       diskPurge: Int,
-                                       diskReading: Bool,
-                                       diskWriting: Bool,
-                                       style: MenuBarBlockStyle,
-                                       pressure: MemoryPressure?) -> NSImage {
-        let clamped = fraction.map(MenuBarUsageBarSupport.clampedFraction)
-        let pctValue = clamped.map { Int(($0 * 100).rounded()) }
-        let pctText = pctValue.map { "\($0)%" } ?? "--"
-        let hasCores = label == "CPU" && coreUsage.count >= 2 && coreUsage.contains { $0 != nil }
-        let pixelRows = 4
-        let gpuCols = 8
-        let normalHex = MenuBarUsageBarSupport.currentColorHex(for: .normal)
-        let elevatedHex = MenuBarUsageBarSupport.currentColorHex(for: .elevated)
-        let criticalHex = MenuBarUsageBarSupport.currentColorHex(for: .critical)
-        let levelHex = clamped.map {
-            MenuBarUsageBarSupport.currentColorHex(for: MenuBarUsageBarSupport.currentLevel(for: $0))
-        } ?? "missing"
-
-        let quantizedCores: [Int]
-        if hasCores {
-            let slice = Array(coreUsage.prefix(16))
-            let flat = slice.map { $0 ?? -1.0 }
-            var cells = [UInt8](repeating: 255, count: flat.count)
-            _ = flat.withUnsafeBufferPointer { fb in
-                cells.withUnsafeMutableBufferPointer { cb in
-                    guard let fp = fb.baseAddress, let cp = cb.baseAddress else { return UInt64(0) }
-                    return vcore_metric_arch_cpu_cells(fp, fb.count, UInt64(pixelRows), cp, cb.count)
-                }
-            }
-            quantizedCores = cells.map { $0 == 255 ? -1 : Int($0) }
-        } else {
-            quantizedCores = []
-        }
-
-        let quantizedGPU: [Int]
-        if label == "GPU" {
-            let rawSamples = gpuHistory.isEmpty ? (clamped.map { [$0] } ?? []) : Array(gpuHistory.suffix(gpuCols))
-            let pad = max(0, gpuCols - rawSamples.count)
-            var padded = [Double](repeating: -1.0, count: gpuCols)
-            for (i, v) in rawSamples.enumerated() {
-                padded[pad + i] = MenuBarUsageBarSupport.clampedFraction(v)
-            }
-            var cells = [UInt8](repeating: 255, count: gpuCols)
-            _ = padded.withUnsafeBufferPointer { fb in
-                cells.withUnsafeMutableBufferPointer { cb in
-                    guard let fp = fb.baseAddress, let cp = cb.baseAddress else { return UInt64(0) }
-                    return vcore_metric_arch_cpu_cells(fp, fb.count, UInt64(pixelRows), cp, cb.count)
-                }
-            }
-            quantizedGPU = cells.map { $0 == 255 ? -1 : Int($0) }
-        } else {
-            quantizedGPU = []
-        }
-
-        let pressureKey = pressure.map(String.init(describing:)) ?? "none"
-        let dataKey: String
-        if hasCores {
-            dataKey = quantizedCores.map(String.init).joined(separator: ",")
-        } else if label == "GPU" {
-            dataKey = quantizedGPU.map(String.init).joined(separator: ",")
-        } else if label == "RAM" {
-            dataKey = memSegments.map(String.init).joined(separator: ",")
-        } else if label == "DSK" {
-            dataKey = "\(diskUsed),\(diskPurge),\(diskReading ? 1 : 0),\(diskWriting ? 1 : 0)"
-        } else {
-            dataKey = ""
-        }
-        let cacheKey = "arch4|\(label)|\(pctText)|\(levelHex)|\(normalHex)|\(elevatedHex)|\(criticalHex)|\(dataKey)|\(superCount)|\(style)|\(pressureKey)" as NSString
-        if let cached = blockImageCache.object(forKey: cacheKey) { return cached }
-
-        let height: CGFloat = style == .readable ? 20.0 : 18.0
-        let padX: CGFloat = 5.0
-        let gap: CGFloat = 4.0
-        let labelFont = NSFont.monospacedSystemFont(ofSize: style == .readable ? 7.8 : 7.2, weight: .bold)
-        let valueFont = NSFont.monospacedDigitSystemFont(ofSize: style == .readable ? 9.2 : 8.5, weight: .semibold)
-        let labelAttrs: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: NSColor.white.withAlphaComponent(0.74)]
-        let valueColor = clamped == nil ? NSColor.white.withAlphaComponent(0.55) : usageBarColor(hex: levelHex)
-        let valueAttrs: [NSAttributedString.Key: Any] = [.font: valueFont, .foregroundColor: valueColor]
-        let labelSize = (label as NSString).size(withAttributes: labelAttrs)
-        let valueReserve = ("100%" as NSString).size(withAttributes: [.font: valueFont]).width
-        let valueSize = (pctText as NSString).size(withAttributes: [.font: valueFont])
-        let dotDiameter: CGFloat = pressure == nil ? 0 : 4.0
-        let dotGap: CGFloat = pressure == nil ? 0 : 2.5
-
-        let px: CGFloat = style == .readable ? 2.5 : 2.0
-        let pg: CGFloat = 1.0
-        let clusterGap: CGFloat = (superCount > 0 && superCount < quantizedCores.count) ? 4.0 : 0
-        let cw: CGFloat = style == .readable ? 2.6 : 2.2
-        let cg: CGFloat = 1.0
-        let diskDividerGap: CGFloat = 4.0
-
-        let meterW: CGFloat
-        if hasCores {
-            meterW = CGFloat(quantizedCores.count) * px + CGFloat(max(0, quantizedCores.count - 1)) * pg + clusterGap
-        } else if label == "RAM" {
-            // 8x2 = 16-cell proportional allocation matrix (1 box = 1 GB on 16 GB M5)
-            meterW = 8 * cw + 7 * cg
-        } else if label == "DSK" {
-            // 8x2 used/purgeable matrix | stacked 2-pixel R/W LEDs
-            meterW = (8 * cw + 7 * cg) + diskDividerGap + cw
-        } else {
-            // GPU 8x4 live rolling activity waterfall
-            meterW = CGFloat(gpuCols) * px + CGFloat(gpuCols - 1) * pg
-        }
-
-        let totalW = ceil(padX * 2 + labelSize.width + gap + dotDiameter + dotGap + meterW + gap + valueReserve)
-        let size = NSSize(width: totalW, height: height)
-
-        let image = NSImage(size: size, flipped: false) { _ in
-            let pillRect = NSRect(x: 0.5, y: 0.5, width: size.width - 1.0, height: size.height - 1.0)
-            let pill = NSBezierPath(roundedRect: pillRect, xRadius: 3.5, yRadius: 3.5)
-            NSColor(srgbRed: 0.055, green: 0.075, blue: 0.085, alpha: 0.84).setFill()
-            pill.fill()
-
-            let borderColor: NSColor = {
-                guard let c = clamped else { return NSColor.white.withAlphaComponent(0.18) }
-                let lvl = MenuBarUsageBarSupport.currentLevel(for: c)
-                return lvl == .normal ? NSColor.white.withAlphaComponent(0.22) : usageBarColor(hex: levelHex).withAlphaComponent(0.72)
-            }()
-            borderColor.setStroke()
-            pill.lineWidth = 0.8
-            pill.stroke()
-
-            var x = padX
-            let labelY = capCenteredDrawY(height: height, font: labelFont)
-            (label as NSString).draw(at: NSPoint(x: snapHalf(x), y: labelY), withAttributes: labelAttrs)
-            x += labelSize.width + gap
-
-            if let pressure {
-                let dotRect = NSRect(x: snapHalf(x), y: snapHalf((height - dotDiameter) / 2.0),
-                                     width: dotDiameter, height: dotDiameter)
-                nsColor(for: pressure).setFill()
-                NSBezierPath(ovalIn: dotRect).fill()
-                x += dotDiameter + dotGap
-            }
-
-            if hasCores {
-                let matrixH = CGFloat(pixelRows) * px + CGFloat(pixelRows - 1) * pg
-                let baseY = snapHalf((height - matrixH) / 2.0)
-                let startX = snapHalf(x)
-                var cx = startX
-                for (i, q) in quantizedCores.enumerated() {
-                    if superCount > 0 && i == superCount && clusterGap > 0 {
-                        // Exact center between previous box's right edge (cx - pg)
-                        // and next box's left edge (cx + clusterGap).
-                        let sepCenter = (cx - pg + cx + clusterGap) / 2.0
-                        NSColor.white.withAlphaComponent(0.24).setFill()
-                        NSRect(x: snapHalf(sepCenter - 0.25), y: baseY + 0.5, width: 0.5, height: matrixH - 1.0).fill()
-                        cx += clusterGap
-                    }
-                    for row in 0..<pixelRows {
-                        let cellY = baseY + CGFloat(row) * (px + pg)
-                        let rect = NSRect(x: cx, y: cellY, width: px, height: px)
-                        if q > row {
-                            let coreFrac = Double(q) / Double(pixelRows)
-                            let hex = MenuBarUsageBarSupport.currentColorHex(for: MenuBarUsageBarSupport.currentLevel(for: coreFrac))
-                            let alpha = CGFloat(0.72 + 0.28 * Double(row + 1) / Double(pixelRows))
-                            usageBarColor(hex: hex).withAlphaComponent(alpha).setFill()
-                        } else {
-                            NSColor.white.withAlphaComponent(0.11).setFill()
-                        }
-                        NSBezierPath(roundedRect: rect, xRadius: 0.4, yRadius: 0.4).fill()
-                    }
-                    cx += px + pg
-                }
-                x = startX + meterW + gap
-            } else if label == "RAM" {
-                // 8x2 (16-cell) proportional App / Wired / Compressed / Cached / Free matrix
-                let cols = 8
-                let rows = 2
-                let gridH = CGFloat(rows) * cw + CGFloat(rows - 1) * cg
-                let startX = snapHalf(x)
-                let baseY = snapHalf((height - gridH) / 2.0)
-
-                let fallbackLit = clamped.map { Int(($0 * 16.0).rounded()) } ?? 0
-                let seg = memSegments.count == 4 ? memSegments : [fallbackLit, 0, 0, 0]
-                let appColor = usageBarColor(hex: normalHex)
-                let wiredColor = NSColor(srgbRed: 0.22, green: 0.74, blue: 0.97, alpha: 0.95)
-                let compColor = usageBarColor(hex: elevatedHex)
-                let cacheColor = usageBarColor(hex: criticalHex)
-                let freeColor = NSColor.white.withAlphaComponent(0.11)
-
-                for col in 0..<cols {
-                    for row in 0..<rows {
-                        let slot = col * rows + row
-                        let color: NSColor
-                        if slot < seg[0] { color = appColor }
-                        else if slot < seg[0] + seg[1] { color = wiredColor }
-                        else if slot < seg[0] + seg[1] + seg[2] { color = compColor }
-                        else if slot < seg[0] + seg[1] + seg[2] + seg[3] { color = cacheColor }
-                        else { color = freeColor }
-                        color.setFill()
-                        let rect = NSRect(x: startX + CGFloat(col) * (cw + cg),
-                                          y: baseY + CGFloat(row) * (cw + cg),
-                                          width: cw, height: cw)
-                        NSBezierPath(roundedRect: rect, xRadius: 0.45, yRadius: 0.45).fill()
-                    }
-                }
-                x = startX + meterW + gap
-            } else if label == "DSK" {
-                // 8x2 (16-cell) Used / Purgeable matrix | stacked 2-pixel live R/W I/O LEDs
-                let cols = 8
-                let rows = 2
-                let gridH = CGFloat(rows) * cw + CGFloat(rows - 1) * cg
-                let startX = snapHalf(x)
-                let baseY = snapHalf((height - gridH) / 2.0)
-                let activeColor = usageBarColor(hex: levelHex)
-                let purgeColor = NSColor(srgbRed: 1.0, green: 0.70, blue: 0.25, alpha: 0.92)
-                let freeColor = NSColor.white.withAlphaComponent(0.11)
-                let usedSlots = (diskUsed > 0 || diskPurge > 0) ? diskUsed : (clamped.map { Int(($0 * 16.0).rounded()) } ?? 0)
-                let purgeSlots = (diskUsed > 0 || diskPurge > 0) ? diskPurge : 0
-
-                for col in 0..<cols {
-                    for row in 0..<rows {
-                        let slot = col * rows + row
-                        let color: NSColor
-                        if slot < usedSlots { color = activeColor }
-                        else if slot < usedSlots + purgeSlots { color = purgeColor }
-                        else { color = freeColor }
-                        color.setFill()
-                        let rect = NSRect(x: startX + CGFloat(col) * (cw + cg),
-                                          y: baseY + CGFloat(row) * (cw + cg),
-                                          width: cw, height: cw)
-                        NSBezierPath(roundedRect: rect, xRadius: 0.45, yRadius: 0.45).fill()
-                    }
-                }
-
-                // Symmetrical hairline divider matching CPU's 4 | 6 split
-                let matrixRight = startX + CGFloat(cols) * cw + CGFloat(cols - 1) * cg
-                let ledX = matrixRight + diskDividerGap
-                let sepCenter = (matrixRight + ledX) / 2.0
-                NSColor.white.withAlphaComponent(0.24).setFill()
-                NSRect(x: snapHalf(sepCenter - 0.25), y: baseY + 0.25, width: 0.5, height: gridH - 0.5).fill()
-
-                // Right column: top = Read LED (#38BDF8), bottom = Write LED (#F472B6)
-                let readColor = diskReading
-                    ? NSColor(srgbRed: 0.22, green: 0.74, blue: 0.97, alpha: 1.0)
-                    : NSColor.white.withAlphaComponent(0.14)
-                let writeColor = diskWriting
-                    ? NSColor(srgbRed: 0.957, green: 0.447, blue: 0.714, alpha: 1.0)
-                    : NSColor.white.withAlphaComponent(0.14)
-                writeColor.setFill()
-                NSBezierPath(roundedRect: NSRect(x: ledX, y: baseY, width: cw, height: cw), xRadius: 0.45, yRadius: 0.45).fill()
-                readColor.setFill()
-                NSBezierPath(roundedRect: NSRect(x: ledX, y: baseY + cw + cg, width: cw, height: cw), xRadius: 0.45, yRadius: 0.45).fill()
-                x = startX + meterW + gap
-            } else {
-                // GPU: 8x4 live rolling activity waterfall (oldest left -> newest right)
-                let matrixH = CGFloat(pixelRows) * px + CGFloat(pixelRows - 1) * pg
-                let startX = snapHalf(x)
-                let baseY = snapHalf((height - matrixH) / 2.0)
-                for col in 0..<gpuCols {
-                    let q = col < quantizedGPU.count ? quantizedGPU[col] : -1
-                    let recencyAlpha = CGFloat(0.48 + 0.52 * Double(col) / Double(max(1, gpuCols - 1)))
-                    let cx = startX + CGFloat(col) * (px + pg)
-                    for row in 0..<pixelRows {
-                        let rect = NSRect(x: cx, y: baseY + CGFloat(row) * (px + pg), width: px, height: px)
-                        if q > row {
-                            let colFrac = Double(q) / Double(pixelRows)
-                            let hex = MenuBarUsageBarSupport.currentColorHex(for: MenuBarUsageBarSupport.currentLevel(for: colFrac))
-                            let rowBoost = CGFloat(0.76 + 0.24 * Double(row + 1) / Double(pixelRows))
-                            usageBarColor(hex: hex).withAlphaComponent(min(1.0, recencyAlpha * rowBoost)).setFill()
-                        } else {
-                            NSColor.white.withAlphaComponent(0.10).setFill()
-                        }
-                        NSBezierPath(roundedRect: rect, xRadius: 0.4, yRadius: 0.4).fill()
-                    }
-                }
-                x = startX + meterW + gap
-            }
-
-            let valueX = snapHalf(x + max(0, valueReserve - valueSize.width))
-            let valueY = capCenteredDrawY(height: height, font: valueFont)
-            (pctText as NSString).draw(at: NSPoint(x: valueX, y: valueY), withAttributes: valueAttrs)
-            return true
-        }
-        image.isTemplate = false
-        blockImageCache.setObject(image, forKey: cacheKey, cost: blockImageCost(image))
-        return image
-    }
-
-    /// Arch segmented pixel battery pill with positive terminal nub, 5 discrete
-    /// charge cells, charging lightning bolt glyph, and cap-height centered `%`.
-    private static func archBatteryBlockImage(percent: Int,
-                                              isCharging: Bool,
-                                              externalConnected: Bool,
-                                              warning: BatteryWarning,
-                                              style: MenuBarBlockStyle) -> NSImage {
-        let clamped = max(0, min(100, percent))
-        let normalHex = MenuBarUsageBarSupport.currentColorHex(for: .normal)
-        let cacheKey = "archBat|\(clamped)|\(isCharging)|\(externalConnected)|\(warning)|\(normalHex)|\(style)" as NSString
-        if let cached = blockImageCache.object(forKey: cacheKey) { return cached }
-
-        let height: CGFloat = style == .readable ? 20.0 : 18.0
-        let padX: CGFloat = 5.0
-        let gap: CGFloat = 4.0
-        let bodyW: CGFloat = style == .readable ? 20.0 : 18.0
-        let bodyH: CGFloat = style == .readable ? 10.5 : 9.5
-        let nubW: CGFloat = 1.6
-        let nubH: CGFloat = 4.2
-        let valueFont = NSFont.monospacedDigitSystemFont(ofSize: style == .readable ? 9.2 : 8.5, weight: .semibold)
-        let valueText = "\(clamped)%"
-        let valueReserve = ("100%" as NSString).size(withAttributes: [.font: valueFont]).width
-        let valueSize = (valueText as NSString).size(withAttributes: [.font: valueFont])
-
-        let cellColor: NSColor = {
-            if let w = nsColor(for: warning) { return w }
-            if clamped < 20 { return .systemRed }
-            if clamped < 40 { return .systemOrange }
-            return usageBarColor(hex: normalHex)
-        }()
-        let totalW = ceil(padX * 2 + bodyW + nubW + gap + valueReserve)
-        let size = NSSize(width: totalW, height: height)
-
-        let image = NSImage(size: size, flipped: false) { _ in
-            let pillRect = NSRect(x: 0.5, y: 0.5, width: size.width - 1.0, height: size.height - 1.0)
-            let pill = NSBezierPath(roundedRect: pillRect, xRadius: 3.5, yRadius: 3.5)
-            NSColor(srgbRed: 0.055, green: 0.075, blue: 0.085, alpha: 0.84).setFill()
-            pill.fill()
-
-            let borderCol = warning == .none ? NSColor.white.withAlphaComponent(0.22) : cellColor.withAlphaComponent(0.75)
-            borderCol.setStroke()
-            pill.lineWidth = 0.8
-            pill.stroke()
-
-            let bodyY = snapHalf((height - bodyH) / 2.0)
-            let bodyRect = NSRect(x: padX, y: bodyY, width: bodyW, height: bodyH)
-            let bodyPath = NSBezierPath(roundedRect: bodyRect, xRadius: 1.8, yRadius: 1.8)
-            NSColor.white.withAlphaComponent(0.45).setStroke()
-            bodyPath.lineWidth = 0.85
-            bodyPath.stroke()
-
-            // Positive terminal nub
-            let nubRect = NSRect(x: bodyRect.maxX + 0.4,
-                                 y: snapHalf((height - nubH) / 2.0),
-                                 width: nubW, height: nubH)
-            NSColor.white.withAlphaComponent(0.48).setFill()
-            NSBezierPath(roundedRect: nubRect, xRadius: 0.6, yRadius: 0.6).fill()
-
-            // 5 discrete cells
-            let cells = 5
-            let inner = bodyRect.insetBy(dx: 1.7, dy: 1.7)
-            let cg: CGFloat = 0.9
-            let cw = (inner.width - CGFloat(cells - 1) * cg) / CGFloat(cells)
-            let lit = Int((Double(clamped) / 100.0 * Double(cells)).rounded())
-            for i in 0..<cells {
-                let r = NSRect(x: inner.minX + CGFloat(i) * (cw + cg),
-                               y: inner.minY,
-                               width: cw,
-                               height: inner.height)
-                let filled = i < lit || (clamped > 0 && i == 0)
-                (filled ? cellColor : NSColor.white.withAlphaComponent(0.12)).setFill()
-                NSBezierPath(roundedRect: r, xRadius: 0.45, yRadius: 0.45).fill()
-            }
-
-            // Crisp charging bolt overlay
-            if isCharging {
-                let midX = bodyRect.midX
-                let midY = bodyRect.midY
-                let bolt = NSBezierPath()
-                bolt.move(to: NSPoint(x: midX + 0.9, y: midY + 3.2))
-                bolt.line(to: NSPoint(x: midX - 2.0, y: midY - 0.3))
-                bolt.line(to: NSPoint(x: midX + 0.1, y: midY - 0.3))
-                bolt.line(to: NSPoint(x: midX - 0.9, y: midY - 3.2))
-                bolt.line(to: NSPoint(x: midX + 2.0, y: midY + 0.3))
-                bolt.line(to: NSPoint(x: midX - 0.1, y: midY + 0.3))
-                bolt.close()
-                NSColor.black.withAlphaComponent(0.55).setStroke()
-                bolt.lineWidth = 1.0
-                bolt.stroke()
-                NSColor.white.setFill()
-                bolt.fill()
-            } else if externalConnected {
-                let dot = NSRect(x: bodyRect.midX - 1.2, y: bodyRect.midY - 1.2, width: 2.4, height: 2.4)
-                NSColor.white.withAlphaComponent(0.9).setFill()
-                NSBezierPath(ovalIn: dot).fill()
-            }
-
-            let valueX = snapHalf(padX + bodyW + nubW + gap + max(0, valueReserve - valueSize.width))
-            let valueY = capCenteredDrawY(height: height, font: valueFont)
-            let valueAttrs: [NSAttributedString.Key: Any] = [.font: valueFont, .foregroundColor: cellColor]
-            (valueText as NSString).draw(at: NSPoint(x: valueX, y: valueY), withAttributes: valueAttrs)
-            return true
-        }
-        image.isTemplate = false
-        blockImageCache.setObject(image, forKey: cacheKey, cost: blockImageCost(image))
-        return image
     }
 
     private static func usageBarBlockImage(label: String,

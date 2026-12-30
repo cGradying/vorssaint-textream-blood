@@ -20,7 +20,9 @@ struct DiskSection: View {
     @AppStorage(DefaultsKey.panelDiskOrder) private var diskOrderRaw = ""
     @AppStorage(DefaultsKey.temperatureUnit) private var temperatureUnit = TemperatureUnit.celsius.rawValue
     @State private var draggingBlock: Block?
-    @State private var selectedDiskID: String?
+    @Environment(\.notchPresentation) private var inNotch
+    private static var keptDiskID: String?
+    @State private var selectedDiskID = keptDiskID
 
     private enum Block: String, PanelOrderItem { case usage, activity, smart, protection, tools }
 
@@ -56,6 +58,7 @@ struct DiskSection: View {
             }
             .panelCard()
             .onAppear(perform: ensureSelectedDisk)
+            .onDisappear { Self.keptDiskID = MenuPanelFocus.keeps(selectedDiskID, inNotch: inNotch) }
             .onChange(of: disks.map(\.id)) { _, _ in ensureSelectedDisk() }
         }
     }

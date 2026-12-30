@@ -2130,7 +2130,7 @@ def main():
     music_visibility = "".join(declaration(notch, prefix).replace("    private ", "    ", 1) for prefix in [
         "    private var hiddenUntilHover:", "    var fullscreenCompact:", "    var idleContent:", "    var hasMusicActivity:",
         "    private func musicStripHolds(", "    var compactActivity:",
-        "    var compactActivityGeometry:", "    private func compactGeometry(", "    var compactActivities:",
+        "    var compactActivityGeometry:", "    private var leaningActivityGeometry:", "    private func compactGeometry(", "    var compactActivities:",
         "    var compactCompanion:",
         "    var surfaceSize:", "    var surfaceShift:", "    func collapse(",
         "    private func detachCaptureIfClosingOnCollapse(", "    func endCaptureControls(",

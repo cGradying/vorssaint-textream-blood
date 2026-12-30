@@ -76,6 +76,7 @@ struct NotchMusicStrip: View {
         let named = namedWing
         Button { live ? service.activateMusicStrip() : service.openActivity(.music) } label: {
             HStack(spacing: 0) {
+                NotchCameraGap(geometry, .start)
                 HStack(spacing: Layout.spacing) {
                     // The words grow out from behind the cover, which keeps its place.
                     if named != nil { namedLabel }
@@ -92,11 +93,13 @@ struct NotchMusicStrip: View {
                 .clipped()
                 .contentShape(Rectangle())
                 .onHover { if live { service.hoverMusicStrip(.cover, entered: $0) } }
-                Group {
-                    if fillsCameraGap { trackLabel } else { Color.clear }
+                if geometry.lean == nil {
+                    Group {
+                        if fillsCameraGap { trackLabel } else { Color.clear }
+                    }
+                    .frame(width: geometry.compactActivityCameraGap, height: geometry.compactActivityContentHeight)
+                    .clipped()
                 }
-                .frame(width: geometry.compactActivityCameraGap, height: geometry.compactActivityContentHeight)
-                .clipped()
                 HStack {
                     if wing > 0 { bars }
                 }
@@ -105,6 +108,7 @@ struct NotchMusicStrip: View {
                 .frame(width: wing, height: geometry.compactActivityContentHeight, alignment: .trailing)
                 .contentShape(Rectangle())
                 .onHover { if live { service.hoverMusicStrip(.bars, entered: $0) } }
+                NotchCameraGap(geometry, .end)
             }
             .frame(height: geometry.compactActivityContentHeight)
             .modifier(NotchMusicSwipeFeedback(enabled: snapshot == nil))

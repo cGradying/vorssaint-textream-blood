@@ -44,10 +44,35 @@ enum NotchMenuBarSpace {
                                                    statusItems: measured, physicalCamera: geometry.physicalCamera)
     }
 
+    /// The free bar on each side of the camera, or nil when the menus or the
+    /// status items cannot be read. Run off-main.
+    static func sideRooms(pid: pid_t, geometry: NotchGeometry, primaryTop: CGFloat, ownWindow: Int) -> NotchNoticeWings? {
+        let bar = CGRect(x: geometry.screen.minX, y: geometry.screen.maxY - geometry.menuBarHeight,
+                         width: geometry.screen.width, height: geometry.menuBarHeight)
+        let icons: [CGRect]?
+        if #available(macOS 27, *) {
+            icons = hostedStatusItems(bars: [0: bar], primaryTop: primaryTop, complete: true)[0]
+        } else {
+            icons = clickableStatusItems(screen: geometry.screen, barHeight: geometry.menuBarHeight,
+                                         primaryTop: primaryTop, ownWindow: ownWindow,
+                                         physicalCamera: geometry.physicalCamera)?.map { $0.frame }
+        }
+        let reader = NotchMenuBarAXReader(primaryTop: primaryTop)
+        guard let icons, let menu = reader.element(AXUIElementCreateApplication(pid), kAXMenuBarAttribute),
+              let items = reader.children(menu),
+              let menus = NotchMenuBarLayout.completeFrames(items, limit: 64, read: reader.frame),
+              // The menus can be up on another display, which says nothing about this one.
+              menus.contains(where: { $0.intersects(bar) }) else { return nil }
+        return NotchMenuBarLayout.sideRooms(screen: geometry.screen, cameraWidth: geometry.cameraWidth,
+                                            barHeight: geometry.menuBarHeight, occupied: menus + icons)
+    }
+
     /// On modern systems Window Server may expose a single window for the bar.
     /// Its AX host has a direct child for each slot. Read each bar once, keeping
     /// individual positive results even if a different slot cannot be measured.
-    static func hostedStatusItems(bars: [CGDirectDisplayID: CGRect], primaryTop: CGFloat) -> [CGDirectDisplayID: [CGRect]] {
+    /// With `complete`, one that cannot be measured leaves no result at all.
+    static func hostedStatusItems(bars: [CGDirectDisplayID: CGRect], primaryTop: CGFloat,
+                                  complete: Bool = false) -> [CGDirectDisplayID: [CGRect]] {
         let reader = NotchMenuBarAXReader(primaryTop: primaryTop)
         var result: [CGDirectDisplayID: [CGRect]] = [:]
         for host in NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MenuBarAgent") {
@@ -62,8 +87,9 @@ enum NotchMenuBarSpace {
                       }),
                       let slots = reader.children(window), slots.count <= 128 else { continue }
                 for slot in slots {
-                    guard let frame = reader.frame(slot),
-                          NotchMenuBarLayout.isClickableStatusItem(width: frame.width, height: frame.height, alpha: 1,
+                    let frame = reader.frame(slot)
+                    if complete, frame == nil { return [:] }
+                    guard let frame, NotchMenuBarLayout.isClickableStatusItem(width: frame.width, height: frame.height, alpha: 1,
                                                                   screen: bar, barHeight: bar.height),
                           bar.contains(CGPoint(x: frame.midX, y: frame.midY)) else { continue }
                     result[id, default: []].append(frame.intersection(bar))

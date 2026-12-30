@@ -584,6 +584,7 @@ if (( TEST )); then
         Sources/AlloyBar/UI/Settings/SettingsWindow.swift
         Sources/AlloyBar/Core/SettingsNavigationStrings.swift
         Sources/AlloyBar/App/MenuBarSpacingSupport.swift
+        Sources/AlloyBar/App/MenuBarStrip.swift
         Sources/AlloyBar/App/MenuBarAllowanceSupport.swift
         Sources/AlloyBar/App/ReopenRequestSupport.swift
         Sources/AlloyBar/App/StatusItemAnchorSupport.swift

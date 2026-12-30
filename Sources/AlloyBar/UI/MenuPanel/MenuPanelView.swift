@@ -57,6 +57,12 @@ final class MenuPanelFocus: ObservableObject {
         isSwitchingMetricAnchor = switching
     }
 
+    /// A section of the popover going away with it, rather than for another
+    /// section, keeps what the user had open for the next time.
+    static func keeps<Value>(_ value: Value?, inNotch: Bool) -> Value? {
+        inNotch || shared.popoverIsVisible ? nil : value
+    }
+
     func setPopoverVisible(_ visible: Bool) {
         guard popoverIsVisible != visible else { return }
         popoverIsVisible = visible
@@ -215,10 +221,12 @@ struct MenuPanelView: View {
             sectionNavigation
 
             OverlayScrollView(measuredHeight: $navigableContentHeight) {
-                VStack(alignment: .leading, spacing: 12) {
-                    section(for: activeSection, collapsible: false)
+                whileShown(activeSection.showsLiveReadings, height: navigableContentHeight) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        section(for: activeSection, collapsible: false)
+                    }
+                    .frame(width: 308)
                 }
-                .frame(width: 308)
             }
             .frame(width: 308, height: navigableScrollHeight)
 
@@ -238,8 +246,10 @@ struct MenuPanelView: View {
             if let selectedMetric {
                 metricNavigationHeader(selectedMetric)
                 OverlayScrollView(measuredHeight: $metricContentHeight) {
-                    MetricDetailView(kind: selectedMetric)
-                        .frame(width: 308)
+                    whileShown(true, height: metricContentHeight) {
+                        MetricDetailView(kind: selectedMetric)
+                            .frame(width: 308)
+                    }
                 }
                 .frame(width: 308, height: metricScrollHeight)
             }
@@ -249,6 +259,20 @@ struct MenuPanelView: View {
         .padding(12)
         .frame(width: 332, height: metricPanelHeight)
         .panelGlassSurface()
+    }
+
+    /// The popover keeps its host after closing, and nothing in it is told that
+    /// it disappeared: every reading would go on being laid out, and an expanded
+    /// row would go on scanning processes, unseen. Live content is taken out
+    /// instead, leaving its height so the panel reopens at the size it had.
+    /// Anything else stays, with whatever the user had open in it.
+    @ViewBuilder
+    private func whileShown(_ isLive: Bool, height: CGFloat, @ViewBuilder content: () -> some View) -> some View {
+        if !isLive || panelFocus.popoverIsVisible || panelFocus.isSwitchingMetricAnchor {
+            content()
+        } else {
+            Color.clear.frame(width: 308, height: max(1, height))
+        }
     }
 
     /// The major sections in the user's saved order. Reading `sectionOrderRaw`
@@ -341,11 +365,7 @@ struct MenuPanelView: View {
         case .disk: if showDisk { DiskSection(collapsible: collapsible) }
         case .power: if showPower { PowerSection(collapsible: collapsible) }
         case .fanControl:
-            // The popover retains its host after closing; detach the curve editor
-            // so cooling heartbeats cannot keep laying out an unseen panel.
-            if showFanControl, notchSize != nil || panelFocus.popoverIsVisible {
-                FanControlSection(collapsible: collapsible)
-            }
+            if showFanControl { FanControlSection(collapsible: collapsible) }
         case .utilities: UtilitiesSection(mediaHost: mediaHost, collapsible: collapsible, startCleaning: startCleaning)
         case .controls: QuickControlsSection(collapsible: collapsible)
         case .toggles: QuickTogglesSection(collapsible: collapsible)
@@ -2494,6 +2514,16 @@ struct PanelBetaBadge: View {
                 Capsule(style: .continuous).strokeBorder(Color.orange.opacity(0.35), lineWidth: 0.5)
             )
             .accessibilityLabel(text)
+    }
+}
+
+private extension PanelSectionID {
+    /// Redrawn by every reading of the system monitor.
+    var showsLiveReadings: Bool {
+        switch self {
+        case .system, .network, .disk, .power, .fanControl: return true
+        case .keepAwake, .brightness, .mixer, .utilities, .controls, .toggles, .wallpaper: return false
+        }
     }
 }
 

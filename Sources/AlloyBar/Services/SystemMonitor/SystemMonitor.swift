@@ -158,7 +158,7 @@ final class SystemMonitor: ObservableObject {
     private var pendingRefresh = false
     private var pendingRefreshSuppressesGPU = false
     private var pendingRefreshForcing: Set<MonitorSamplingKind> = []
-    private var suppressGPUReadsUntil: TimeInterval = 0
+    private(set) var suppressGPUReadsUntil: TimeInterval = 0
 
     // SMC sensors
     private var smc: SMCClient?

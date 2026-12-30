@@ -4,6 +4,7 @@
 import AppKit
 import SwiftUI
 import QuartzCore
+import VorssaintRustCore
 
 struct NotchFileDropActions {
     let canAccept: (NSPasteboard) -> Bool
@@ -991,16 +992,7 @@ private final class NotchFrameProbe {
     /// to run the frame probe, never a visibility decision by itself, and the
     /// size check leaves Stage Manager's strip out.
     static func overviewIsVisible(on screen: CGRect) -> Bool {
-        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
-                as? [[String: Any]] else { return false }
-        return windows.contains { window in
-            let owner = window[kCGWindowOwnerName as String] as? String
-            let layer = window[kCGWindowLayer as String] as? Int
-            if owner == "Dock" { return layer == 18 }
-            guard owner == "WindowManager", layer == 19,
-                  let bounds = window[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
-            return (bounds["Width"] ?? 0) >= screen.width - 1 && (bounds["Height"] ?? 0) >= screen.height - 1
-        }
+        vrs_overview_visible(screen.width, screen.height) == 1
     }
 
     /// Keeps the probe on the island's display, below its menu bar so the

@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### AlloyBar — Personal Non-Commercial Fork (`3.4.7-alloybar.9`, build `119`)
+Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signing, `AppInfo.selfUpdatesDisabled = true`) in compliance with `TRADEMARKS.md`. Intended for personal, non-commercial use only. **Originally based on Vorssaint `v3.4.7` (GPL-3.0-or-later)**, integrating Textream `v1.8.0` (MIT), Blood `v0.0.25` (MIT), and Rust `1.97.1`.
+
+### Added
+- **The island keeps off menu bar icons:** the room on each side of the camera is measured separately, and an activity strip whose half would lie over an icon or a menu moves to the side that has space for both halves.
+- **CPU and GPU pills update every second** from a small sampler of their own in Rust. Everything else keeps the chosen interval.
+
+### Changed & Fixed
+- **The closed panel no longer keeps working.** Its live sections stayed mounted after it closed, so every reading was still laid out and an open row went on scanning processes. In a test copy of the app, CPU use after closing the panel fell from a median of 4.7% to 0.7%.
+- **Menu bar pills are laid out in Blood (`menu_strip.blood`) and painted in Rust (`strip_raster.rs`)** with the same look, and shown in layers, so a new reading no longer makes AppKit lay out the status item again.
+- **Mission Control check moved to Rust (`window_probe.rs`):** it lists window numbers first and describes only the few that matter, for half the CPU time per check (82 µs to 39 µs).
+- A drag asks which window it belongs to once instead of on every move.
+- The pills' three-step redraw animation is gone.
+
 ### AlloyBar — Personal Non-Commercial Fork (`3.4.7-alloybar.8`, build `118`)
 Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signing, `AppInfo.selfUpdatesDisabled = true`) in compliance with `TRADEMARKS.md`. Intended for personal, non-commercial use only. **Originally based on Vorssaint `v3.4.7` (GPL-3.0-or-later)**, integrating Textream `v1.8.0` (MIT), Blood `v0.0.25` (MIT), and Rust `1.97.1`.
 

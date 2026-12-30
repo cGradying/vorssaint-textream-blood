@@ -60,7 +60,6 @@ extern uint8_t vcore_img_has_transparency_rgba32(const uint8_t *bytes_ptr, size_
 extern void vcore_img_scramble_rgba(uint8_t *bytes_ptr, size_t bytes_len, uint64_t width, uint64_t height, uint64_t bytes_per_row, uint64_t seed0, uint64_t seed1);
 extern int64_t vcore_lyrics_active_index(const double *times_ptr, size_t times_len, double position, double offset);
 extern uint64_t vcore_lyrics_parse(const uint8_t *source_ptr, size_t source_len, double duration, uint64_t max_bytes, uint64_t max_lines, double *out_times_ptr, size_t out_times_len, uint64_t *out_starts_ptr, size_t out_starts_len, uint64_t *out_lens_ptr, size_t out_lens_len, uint8_t *out_text_ptr, size_t out_text_len, uint64_t *out_meta_ptr, size_t out_meta_len);
-extern double vcore_metric_anim_step(double current, double target, double dt_sec, double speed);
 extern uint64_t vcore_metric_app_memory(uint64_t total_bytes, uint64_t page_size, uint64_t internal_pages, uint64_t purgeable_pages);
 extern uint64_t vcore_metric_arch_cpu_cells(const double *usage_ptr, size_t usage_len, uint64_t rows, uint8_t *out_cells_ptr, size_t out_cells_len);
 extern uint8_t vcore_metric_cpu_core_summary(const double *usage_ptr, size_t usage_len, const uint8_t *cluster_ids_ptr, size_t cluster_ids_len, double *out_stats_ptr, size_t out_stats_len);
@@ -99,6 +98,7 @@ extern uint64_t vcore_speech_best_offset(uint64_t char_res, uint64_t word_res, u
 extern uint64_t vcore_speech_match_step(const uint8_t *source_utf8_ptr, size_t source_utf8_len, uint64_t match_start_offset, const uint8_t *spoken_utf8_ptr, size_t spoken_utf8_len, uint64_t *out_ptr, size_t out_len);
 extern uint8_t vcore_speech_should_commit(uint64_t char_res, uint64_t word_res, uint64_t current, uint64_t raw_candidate, uint64_t candidate, uint8_t confirmed);
 extern uint8_t vcore_speech_text_direction(const uint8_t *text_utf8_ptr, size_t text_utf8_len);
+extern uint64_t vcore_strip_plan(uint8_t kind, const double *values_ptr, size_t values_len, uint64_t split, uint64_t flags, double medium, double high, const double *text_ptr, size_t text_len, double *out_ptr, size_t out_len, double *out_width_ptr, size_t out_width_len);
 extern uint8_t vcore_sustained_alert_step(double reading, uint8_t has_reading, double threshold, double read_at, uint8_t has_read_at, double sustained_secs, uint8_t *state_has_since_ptr, size_t state_has_since_len, double *state_since_ptr, size_t state_since_len, uint8_t *state_has_last_ptr, size_t state_has_last_len, double *state_last_ptr, size_t state_last_len);
 extern uint8_t vcore_url_clean_query(const uint8_t *query_ptr, size_t query_len, const uint8_t *rules_buf_ptr, size_t rules_buf_len, const uint64_t *rule_starts_ptr, size_t rule_starts_len, const uint64_t *rule_lens_ptr, size_t rule_lens_len, uint8_t match_utm_prefix, uint8_t *out_query_ptr, size_t out_query_len, uint8_t *out_removed_ptr, size_t out_removed_len, uint64_t *out_meta_ptr, size_t out_meta_len);
 extern uint64_t vcore_url_escape_unreserved(const uint8_t *input_ptr, size_t input_len, uint8_t *out_buf_ptr, size_t out_buf_len);

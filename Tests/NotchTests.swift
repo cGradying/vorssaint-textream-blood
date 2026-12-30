@@ -3381,6 +3381,24 @@ enum NotchTests {
         suite.expect(NotchMenuBarLayout.sideRoom(screen: menuScreen, cameraWidth: 180, barHeight: 32,
             occupied: [CGRect(x: 630, y: 924, width: 60, height: 32)]) == nil,
                "occupied camera space cannot be treated as a free menu gap")
+        // A 14-inch display whose icons reach within 21 points of the camera.
+        let tight = NotchMenuBarLayout.sideRooms(
+            screen: CGRect(x: 0, y: 0, width: 1920, height: 1243), cameraWidth: 208, barHeight: 38,
+            occupied: [CGRect(x: 0, y: 1205, width: 338, height: 38), CGRect(x: 1085, y: 1205, width: 38, height: 38),
+                       CGRect(x: 900, y: 1205, width: 60, height: 38), CGRect(x: 1030, y: 1205, width: 35, height: 38),
+                       CGRect(x: 1070, y: 600, width: 38, height: 38)])
+        suite.expect(tight == NotchNoticeWings(leading: 518, trailing: 21),
+                     "each side of the camera is measured on its own, without what the camera hides")
+        suite.expect(NotchLean.fitting(wing: 52, rooms: tight) == .leading
+                     && NotchLean.fitting(wing: 52, rooms: .init(leading: 10, trailing: 104)) == .trailing,
+                     "a strip leans to the side that has the room for both its halves")
+        suite.expect(NotchNoticeWings(leading: 510, trailing: 28).settled(from: tight) == .init(leading: 510, trailing: 21)
+                     && NotchNoticeWings(leading: 530, trailing: 29).settled(from: tight) == .init(leading: 530, trailing: 29),
+                     "a few points of new room do not send the island back and forth")
+        suite.expect(NotchLean.fitting(wing: 21, rooms: tight) == nil
+                     && NotchLean.fitting(wing: 52, rooms: .init(leading: 103, trailing: 21)) == nil
+                     && NotchLean.fitting(wing: 0, rooms: tight) == nil,
+                     "and stays centred when it fits, or when neither side could take it")
         let secondaryMenu = CGRect(x: 1480, y: 924, width: 420, height: 32)
         let primaryStatus = CGRect(x: 950, y: 924, width: 520, height: 32)
         suite.expect(NotchMenuBarLayout.measuredSideRoom(screen: menuScreen, cameraWidth: 180, barHeight: 32,

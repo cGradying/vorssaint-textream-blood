@@ -153,6 +153,12 @@ size_t vrs_hw_net_counters(uint8_t *out_names, uint64_t *out_rx, uint64_t *out_t
 size_t vrs_hw_disk_io_counters(uint8_t *out_names, uint64_t *out_read, uint64_t *out_write, size_t cap);
 uint8_t vrs_hw_battery_snapshot(VrsBatterySnapshot *out);
 
+/* Whether Mission Control or a like overview is up (window numbers first, details only where needed) */
+uint8_t vrs_overview_visible(double width, double height);
+
+/* Menu bar pills: Blood's shapes and text masks into premultiplied BGRA */
+uint8_t vrs_strip_raster(const double *shapes_ptr, size_t shapes_len, double scale, const uint8_t *palette_ptr, size_t palette_len, const uint8_t *masks_ptr, size_t masks_len, size_t mask_width, uint8_t *out_ptr, size_t out_len, size_t width, size_t height, size_t stride);
+
 #ifdef __cplusplus
 }
 #endif

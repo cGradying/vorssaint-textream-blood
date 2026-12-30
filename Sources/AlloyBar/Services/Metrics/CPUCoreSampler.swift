@@ -28,8 +28,8 @@ struct CPUCoreTicks {
 }
 
 /// Per logical core load from PROCESSOR_CPU_LOAD_INFO, sampled in Rust with
-/// reused flat buffers (zero per-core heap allocations). Called only from the
-/// monitor's serial queue.
+/// reused flat buffers (zero per-core heap allocations). Each owner
+/// calls its own instance from one serial queue.
 final class CPUCoreSampler {
     private static let maxCores = 256
     private var previousTicks = [UInt32](repeating: 0, count: maxCores * 4)
