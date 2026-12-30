@@ -494,6 +494,15 @@ enum NotchPresentationRefreshContract {
         notched.refreshPresentation(animated: false)
         let whole = notched.geometry.frame(for: notched.surfaceSize)
         let bare = notched.geometry.cameraWidth
+        let wholeArea = notched.windowHost?.activationRect
+        notched.surfaceShift = -36
+        notched.refreshPresentation(animated: false)
+        suite.expect(notched.restingMenuSpaceFrame == whole.offsetBy(dx: -36, dy: 0),
+                     "a resting island packed left looks for icons where it stands")
+        suite.expect(notched.windowHost?.activationRect == wholeArea,
+                     "and still opens from anywhere on it")
+        notched.surfaceShift = 0
+        notched.refreshPresentation(animated: false)
         // Half under the right wing, half beside the island.
         let item = CGRect(x: whole.maxX - 30, y: whole.minY, width: 50, height: whole.height)
         let onItem = CGPoint(x: whole.maxX - 10, y: whole.midY)

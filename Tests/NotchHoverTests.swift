@@ -153,6 +153,7 @@ enum NotchHoverTests {
         var geometry = NotchGeometry(screen: CGRect(x: -1920, y: 900, width: 1920, height: 1080),
                                      safeAreaTop: 0, cameraWidth: 0, menuBarHeight: 22, compactSideRoom: 64)
         var compactActivityGeometry: NotchGeometry { geometry.compactMusicGeometry }
+        var surfaceShift: CGFloat = 0
         var surfaceSize: CGSize {
             if fullscreenCompact { return geometry.restingSize(showsContent: false) }
             if let notice {
@@ -194,6 +195,7 @@ enum NotchHoverTests {
         func provideHapticFeedback() { feedbacks += 1 }
         func updateBounds() {
             var presented = geometry
+            presented.surfaceShift = surfaceShift
             if let notice, !noticeExpanded, !geometry.floats, !fullscreenCompact, !expanded, !dragPlaceholder, captureControls == nil {
                 presented.surfaceShift = geometry.noticeShift(notice.wings(in: geometry))
             }
@@ -258,6 +260,28 @@ enum NotchHoverTests {
                 suite.expect(!picker.showsCompactActivityPicker, "full-screen content hiding retains priority")
             }
         }
+        // Icons right of the camera pack the resting island left of it, and
+        // hover follows the island there instead of staying centred.
+        func packedLeft() -> Service {
+            let packed = fixture(physical: true)
+            UserDefaults.standard.expands = true
+            packed.geometry.measuredSideRooms = NotchMenuBarSideRooms(leading: 500, trailing: 0)
+            packed.surfaceShift = packed.geometry.restingSurfaceShift
+            packed.updateBounds()
+            return packed
+        }
+        let packed = packedLeft(), camera = packed.geometry.cameraWidth / 2, middle = packed.geometry.screen.midX
+        NSEvent.mouseLocation = CGPoint(x: middle - camera - 66, y: packed.geometry.screen.maxY)
+        packed.hover(true)
+        DispatchQueue.main.advance(2)
+        suite.expect(packed.surfaceShift < 0 && packed.openings == 1,
+                     "the far end of an island packed left of the camera opens on hover")
+        let unseen = packedLeft()
+        UserDefaults.standard.hides = true
+        NSEvent.mouseLocation = CGPoint(x: middle + camera + 20, y: unseen.geometry.screen.maxY)
+        unseen.hover(true)
+        suite.expect(unseen.watchesHiddenHover && !unseen.inside,
+                     "a hidden island packed left does not answer for the icons right of the camera")
         for physical in [false, true] {
             let clickOnly = fixture(physical: physical)
             UserDefaults.standard.enabled = false

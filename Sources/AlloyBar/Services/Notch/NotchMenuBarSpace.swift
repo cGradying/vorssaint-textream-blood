@@ -376,7 +376,15 @@ final class NotchStatusItemOwners: @unchecked Sendable {
             }
             let previous = Set(cached)
             var found: [pid_t] = []
-            for pid in candidates where reader.timeRemaining > 0.02 {
+            var complete = true
+            for pid in candidates {
+                // Slow apps can use up the time. The rest keep what is known
+                // of them, and the next reading looks again.
+                guard reader.timeRemaining > 0.02 else {
+                    complete = false
+                    if previous.contains(pid) { found.append(pid) }
+                    continue
+                }
                 let app = AXUIElementCreateApplication(pid)
                 AXUIElementSetMessagingTimeout(app, Self.messagingTimeout)
                 var bar: CFTypeRef?
@@ -390,6 +398,7 @@ final class NotchStatusItemOwners: @unchecked Sendable {
             lock.lock()
             fastOwners = found
             fastScannedAt = Date()
+            if !complete { runningAppsChanged = true }
             lock.unlock()
             owners = found
         } else {

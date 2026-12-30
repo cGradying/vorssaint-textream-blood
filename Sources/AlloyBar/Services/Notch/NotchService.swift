@@ -1744,7 +1744,9 @@ final class NotchService: ObservableObject {
         let point = NSEvent.mouseLocation
         let wasInside = inside
         let showedPicker = showsCompactActivityPicker
-        inside = watchesHiddenHover ? geometry.contains(point, in: geometry.collapsed)
+        var hidden = geometry
+        hidden.surfaceShift = geometry.restingSurfaceShift
+        inside = watchesHiddenHover ? hidden.contains(point, in: geometry.collapsed)
             && windowHost?.isConcealedForMissionControl == false
             : windowHost?.containsHover(point) == true || pointerOverChildWindow(point)
         hoverState.update(pointerInside: inside)
@@ -1828,8 +1830,11 @@ final class NotchService: ObservableObject {
                       self.captureControls == nil, (self.notice == nil || self.hiddenUntilHover), !self.dragPlaceholder,
                       self.hoverOpeningEnabled, !self.statusItemOverlap,
                       !self.restingMenuItemOwnsPoint(NSEvent.mouseLocation),
-                      self.windowHost?.blocksHoverReveal() == false,
-                      self.geometry.contains(NSEvent.mouseLocation, in: self.watchesHiddenHover ? self.geometry.collapsed : self.surfaceSize) else { return }
+                      self.windowHost?.blocksHoverReveal() == false else { return }
+                // Packed beside the camera, the island is not centred on it.
+                var shown = self.geometry
+                shown.surfaceShift = self.watchesHiddenHover ? shown.restingSurfaceShift : self.surfaceShift
+                guard shown.contains(NSEvent.mouseLocation, in: self.watchesHiddenHover ? shown.collapsed : self.surfaceSize) else { return }
                 // Following the closed island ends as it opens or peeks.
                 self.removeHoverExitMonitors()
                 if UserDefaults.standard.bool(forKey: DefaultsKey.notchHoverExpands) {
@@ -3028,7 +3033,8 @@ final class NotchService: ObservableObject {
             activationRect = (expanded ? expandedGeometry : compactActivityIsVisible ? compactActivityGeometry : geometry)
                 .activationArea(in: size, hasHeader: expanded || peeking, compactActivity: compactActivityIsVisible, expandedHeader: expanded)
                 // Over the camera, wherever a strip reaching to one side puts it.
-                .offsetBy(dx: -surfaceShift, dy: 0)
+                // At rest the area is the whole island, which has already moved.
+                .offsetBy(dx: compactActivityIsVisible ? -surfaceShift : 0, dy: 0)
         }
         let text = FeatureStrings.notch(L10n.shared.language)
         windowHost?.setActivationArea(activationRect, title: expanded ? text.collapse : text.open,
@@ -3671,18 +3677,11 @@ final class NotchService: ObservableObject {
         if geometry.floats { size.width = min(size.width, NotchCapsuleLayout.availableWidth(geometry)) }
         // The menu bar still gets these clicks, so beside a camera a notice
         // leaves the items under its wings alone, as an activity's strip does.
-        let shift: CGFloat = if geometry.floats {
-            0
-        } else if compactActivityIsVisible {
-            geometry.compactActivitySurfaceShift
-        } else if let stripNotice {
-            self.geometry.noticeShift(stripNotice.wings(in: self.geometry))
-        } else {
-            0
-        }
-        let area = geometry.activationArea(in: size, hasHeader: peeking,
-                                           compactActivity: compactActivityIsVisible || stripNotice != nil)
-            .offsetBy(dx: -shift, dy: 0)
+        let shift = surfaceShift
+        let onCamera = compactActivityIsVisible || stripNotice != nil
+        // Only the camera's own area moves within the island; at rest all of it opens.
+        let area = geometry.activationArea(in: size, hasHeader: peeking, compactActivity: onCamera)
+            .offsetBy(dx: onCamera ? -shift : 0, dy: 0)
         guard !area.isEmpty else { return nil }
         var presented = geometry
         presented.surfaceShift = shift
@@ -3920,7 +3919,9 @@ final class NotchService: ObservableObject {
         // as covered long after the item has gone.
         let size = surfaceSize
         guard size.width > 0, size.height > 0 else { return nil }
-        return geometry.frame(for: size)
+        var shown = geometry
+        shown.surfaceShift = surfaceShift
+        return shown.frame(for: size)
     }
 
     /// Modern macOS hosts status items behind one menu-bar window. Sampling
@@ -4036,7 +4037,9 @@ final class NotchService: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.sideRoomReading = false
-                guard self.sideRoomTimer != nil, self.sideRoomGeneration == generation else { return }
+                // The display or its bar changed meanwhile, so this says nothing about it.
+                guard self.sideRoomGeneration == generation else { self.readSideRooms(); return }
+                guard self.sideRoomTimer != nil else { return }
                 if let reading {
                     var rooms = reading.rooms
                     if let pid {

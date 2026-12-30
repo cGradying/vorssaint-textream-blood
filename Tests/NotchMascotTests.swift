@@ -689,6 +689,12 @@ enum NotchMascotTests {
         } == true, "over an activity's strip it comes out whole in the wing on its side of the camera")
         suite.expect(right.map { $0.mirrored && abs($0.rest - ($0.width - (left?.rest ?? 0))) < 0.01 } == true,
                      "on the right it comes out in the right wing")
+        var leaning = roomy
+        leaning.measuredSideRooms = NotchMenuBarSideRooms(leading: 500, trailing: 0)
+        let packed = leaning.compactAgentGeometry(wing: 57.2)
+        suite.expect(packed.compactActivityPacksLeading
+                     && NotchMascotSupport.track(overActivity: packed, size: packed.compactActivitySize) == nil,
+                     "a strip packed on one side of the camera has no gap for it to come out of")
         var crowded = roomy
         crowded.compactSideRoom = 30
         let cutout = crowded.compactAgentGeometry(wing: 57)
