@@ -206,8 +206,12 @@ enum URLCleaning {
                 let remList = meta[1] > 0
                     ? String(decoding: outR[0..<Int(meta[1])], as: UTF8.self).components(separatedBy: "\n")
                     : []
+                // No surviving bytes means either no pair was kept or one empty
+                // pair was (`?utm_source=x&`), which keeps its question mark.
+                let keptEmptyPair = queryString.split(separator: "&", omittingEmptySubsequences: false)
+                    .contains(where: \.isEmpty)
                 let url = String(scalars[..<queryStart])
-                    + (surviving.isEmpty ? "" : "?" + surviving)
+                    + (surviving.isEmpty && !keptEmptyPair ? "" : "?" + surviving)
                     + String(scalars[fragmentStart...])
                 return Result(url: url, removed: remList)
             }

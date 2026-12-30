@@ -10,6 +10,9 @@
 /* macOS Microphone permission prompt. */
 "NSMicrophoneUsageDescription" = "Vorssaint использует микрофон, только если вы включили его для аудиозаписи или записи экрана. Вы решаете, делиться ли записью. При создании временной ссылки видео загружается на сервер вместе со звуком, который вы в нём оставили.";
 
+/* macOS Speech Recognition permission prompt. */
+"NSSpeechRecognitionUsageDescription" = "Vorssaint использует распознавание речи Apple в телесуфлёре, чтобы следить за вашим голосом и выделять слова по мере чтения. Аудио может отправляться в Apple.";
+
 /* macOS Camera permission prompt. */
 "NSCameraUsageDescription" = "Vorssaint показывает вашу камеру только в открытом вами окне предпросмотра, чтобы вы могли проверить, как выглядите перед звонком. Ничего не записывается и не покидает ваш Mac.";
 

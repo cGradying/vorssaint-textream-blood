@@ -10,6 +10,9 @@
 /* macOS Microphone permission prompt. */
 "NSMicrophoneUsageDescription" = "Vorssaint používá mikrofon pouze tehdy, když ho zapnete při nahrávání zvuku nebo obrazovky. Sami rozhodujete, zda budete nahrávku sdílet. Při vytvoření dočasného odkazu se odešle video se zvukem, který jste v něm ponechali.";
 
+/* macOS Speech Recognition permission prompt. */
+"NSSpeechRecognitionUsageDescription" = "Vorssaint používá ve čtecím zařízení rozpoznávání řeči od společnosti Apple, aby sledoval váš hlas a zvýrazňoval slova při čtení. Váš zvuk se může odeslat společnosti Apple.";
+
 /* macOS Camera permission prompt. */
 "NSCameraUsageDescription" = "Vorssaint zobrazuje vaši kameru jen v okně náhledu, které otevřete, abyste před hovorem viděli, jak vypadáte. Nic se nenahrává a nic neopustí váš Mac.";
 

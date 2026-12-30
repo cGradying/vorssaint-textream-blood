@@ -10,6 +10,9 @@
 /* macOS Microphone permission prompt. */
 "NSMicrophoneUsageDescription" = "Vorssaint nutzt dein Mikrofon nur, wenn du es für eine Audioaufnahme oder Bildschirmaufnahme einschaltest. Du entscheidest, ob du die Aufnahme teilst. Wenn du einen temporären Link erstellst, wird das Video mit dem Ton hochgeladen, den du beibehalten hast.";
 
+/* macOS Speech Recognition permission prompt. */
+"NSSpeechRecognitionUsageDescription" = "Vorssaint nutzt im Teleprompter die Spracherkennung von Apple, um deiner Stimme zu folgen und Wörter beim Lesen hervorzuheben. Deine Audiodaten können an Apple gesendet werden.";
+
 /* macOS Camera permission prompt. */
 "NSCameraUsageDescription" = "Vorssaint zeigt deine Kamera nur im Vorschaufenster, das du öffnest, damit du vor einem Anruf prüfen kannst, wie du aussiehst. Es wird nichts aufgezeichnet und nichts verlässt deinen Mac.";
 

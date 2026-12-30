@@ -212,7 +212,7 @@ struct TeleprompterEditorView: View {
                 .foregroundStyle(.secondary)
 
             if settings.listeningMode != .wordTracking {
-                Text("· \(String(format: "%.1f", settings.scrollSpeed)) wps")
+                Text("· \(String(format: "%.1f", locale: MetricFormat.locale, settings.scrollSpeed)) wps")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             } else {

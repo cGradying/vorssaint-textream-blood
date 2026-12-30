@@ -115,7 +115,7 @@ struct TeleprompterSettingsControls: View {
 
                 if settings.listeningMode != .wordTracking {
                     sliderRow("Scroll speed", value: $settings.scrollSpeed, range: 0.5...8.0,
-                              label: String(format: "%.1f wps", settings.scrollSpeed))
+                              label: String(format: "%.1f wps", locale: MetricFormat.locale, settings.scrollSpeed))
                 }
 
                 if settings.listeningMode != .classic {
