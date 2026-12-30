@@ -28,7 +28,7 @@ enum NotchCameraSupport {
     static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
         NotchSupport.isEnabled(in: defaults) && AppFeature.cameraPreview.isAvailable(in: defaults)
             && defaults.bool(forKey: DefaultsKey.notchCameraEnabled)
-            && NotchSupport.modules(in: defaults).contains(.camera)
+            && NotchSupport.shows(.camera, in: defaults)
     }
 
     static func canPresent(expanded: Bool, selected: NotchModule, appPanel: Bool,

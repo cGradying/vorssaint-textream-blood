@@ -79,6 +79,11 @@ enum NotchScreenEdgeClickTests {
             let size = peeking ? geometry.expanded : compactActivityIsVisible ? geometry.compactActivitySize : geometry.collapsed
             return hoverEmphasized ? NotchHoverEmphasis.size(from: size, geometry: geometry) : size
         }
+        var surfaceShift: CGFloat {
+            guard !geometry.floats, !peeking else { return 0 }
+            if let notice { return geometry.noticeShift(notice.wings(in: geometry)) }
+            return compactActivityIsVisible ? geometry.compactActivitySurfaceShift : geometry.restingSurfaceShift
+        }
         var screenEdgeClickMonitors: [Any] = []
         var screenEdgePress: (area: CGRect, point: CGPoint, notice: NotchNotice?)?
         /// Set by a contract to stand in for a status item under the press.
@@ -187,6 +192,13 @@ enum NotchScreenEdgeClickTests {
                    && NSEvent.global.isEmpty && NSEvent.local.isEmpty,
                    "leaving an eligible presentation cancels the press and removes every monitor")
         }
+        let packed = Service()
+        packed.geometry.measuredSideRooms = NotchMenuBarSideRooms(leading: 500, trailing: 0)
+        let camera = packed.geometry.screen.midX + packed.geometry.cameraWidth / 2
+        suite.expect(packed.screenEdgeClickArea?.maxX == camera
+                     && packed.screenEdgeClickArea?.width == packed.geometry.collapsed.width
+                     && packed.geometry.collapsed.width > packed.geometry.cameraWidth,
+                     "an island packed left of the camera leaves edge clicks right of it to the menu bar")
         let steady = Service()
         steady.syncScreenEdgeClicks()
         let edge = CGPoint(x: steady.geometry.screen.midX, y: steady.geometry.screen.maxY)

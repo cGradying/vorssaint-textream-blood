@@ -150,6 +150,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         PanelLayout.resetCollapsedSectionsOnce(for: "2.15.1")
 
         statusController = StatusItemController()
+        NotchMenuBarSpace.ownStatusItemFrames = { [weak self] screen, barHeight in
+            self?.statusController?.visibleStatusItemFrames(on: screen, barHeight: barHeight) ?? []
+        }
         statusController.onLeftClick = { [weak self] in
             self?.captureStatusClick()
             self?.toggleMainPopover()

@@ -34,23 +34,16 @@ struct NotchKeepAwakeStrip: View {
     private func strip(end: Date?, now: Date) -> some View {
         let geometry = displayGeometry ?? service.compactActivityGeometry
         let height = geometry.compactActivityContentHeight
-        let wing = geometry.compactActivityWingWidth
+        let packsLeading = geometry.compactActivityPacksLeading
+        let wing = packsLeading ? geometry.compactActivityLeadingWingWidth : geometry.compactActivityWingWidth
         let iconSize = NotchTimerSupport.stripIconSize(height: height)
         let textSize = NotchTimerSupport.stripTextSize(height: height)
         return Button { service.openActivity(NotchCompactActivity.keepAwake.module) } label: {
-            HStack(spacing: 0) {
-                NotchCameraGap(geometry, .start)
-                Group {
-                    if wing >= 28 {
+            if packsLeading {
+                HStack(spacing: 0) {
+                    HStack(spacing: NotchLayout.compactPackedSpacing) {
                         Image(systemName: NotchKeepAwakeSupport.symbol)
                             .font(.system(size: iconSize, weight: .medium))
-                    }
-                }
-                .padding(.leading, geometry.compactActivityEdgeInset(boxHeight: iconSize, radius: iconSize / 2))
-                .frame(width: wing, height: height, alignment: .leading)
-                NotchCameraGap(geometry, .middle)
-                Group {
-                    if wing >= 42 {
                         if let end {
                             reading(NotchKeepAwakeSupport.compactText(
                                 until: end, now: now, locale: Locale(identifier: l10n.language.rawValue)), size: textSize)
@@ -59,15 +52,46 @@ struct NotchKeepAwakeStrip: View {
                                 .font(.system(size: textSize, weight: .medium))
                         }
                     }
+                    .padding(.leading, geometry.compactActivityEdgeInset(boxHeight: iconSize, radius: iconSize / 2))
+                    .padding(.trailing, NotchTimerSupport.stripCameraGap)
+                    .frame(width: wing, height: height, alignment: .leading)
+                    .clipped()
+                    Color.clear.frame(width: geometry.compactActivityCameraGap)
                 }
-                // Digits carry no descenders, so their ink is about the cap height.
-                .padding(.trailing, geometry.compactActivityEdgeInset(boxHeight: textSize * 0.72, radius: 0))
-                .frame(width: wing, height: height, alignment: .trailing)
-                NotchCameraGap(geometry, .end)
+                .foregroundStyle(.yellow)
+                .frame(width: geometry.compactActivitySize.width, height: height, alignment: .leading)
+                .offset(x: geometry.compactActivitySurfaceShift)
+                .contentShape(Rectangle())
+            } else {
+                HStack(spacing: 0) {
+                    Group {
+                        if wing >= 28 {
+                            Image(systemName: NotchKeepAwakeSupport.symbol)
+                                .font(.system(size: iconSize, weight: .medium))
+                        }
+                    }
+                    .padding(.leading, geometry.compactActivityEdgeInset(boxHeight: iconSize, radius: iconSize / 2))
+                    .frame(width: wing, height: height, alignment: .leading)
+                    Color.clear.frame(width: geometry.compactActivityCameraGap)
+                    Group {
+                        if wing >= 42 {
+                            if let end {
+                                reading(NotchKeepAwakeSupport.compactText(
+                                    until: end, now: now, locale: Locale(identifier: l10n.language.rawValue)), size: textSize)
+                            } else {
+                                Image(systemName: NotchKeepAwakeSupport.openSymbol)
+                                    .font(.system(size: textSize, weight: .medium))
+                            }
+                        }
+                    }
+                    // Digits carry no descenders, so their ink is about the cap height.
+                    .padding(.trailing, geometry.compactActivityEdgeInset(boxHeight: textSize * 0.72, radius: 0))
+                    .frame(width: wing, height: height, alignment: .trailing)
+                }
+                .foregroundStyle(.yellow)
+                .frame(height: height)
+                .contentShape(Rectangle())
             }
-            .foregroundStyle(.yellow)
-            .frame(height: height)
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .padding(.horizontal, geometry.compactActivityHorizontalPadding)

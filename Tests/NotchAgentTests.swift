@@ -6,6 +6,11 @@ import SQLite3
 
 enum NotchAgentTests {
     static func run(_ suite: TestSuite) {
+        suite.expect(LocalAI.resolve(isRunning: true, word: "ready\n") == .ready
+                     && LocalAI.resolve(isRunning: false, word: "ready") == .off
+                     && LocalAI.resolve(isRunning: true, word: nil) == .off
+                     && LocalAI.resolve(isRunning: true, word: "busy") == .off,
+                     "a local model counts as running only while its app does")
         // Prices come from the list the app ships, the same file the project publishes.
         let previous = AgentPricing.list
         let shipped = (try? Data(contentsOf: URL(fileURLWithPath: "Resources/agent-prices.json"))).flatMap(AgentPriceList.decode)

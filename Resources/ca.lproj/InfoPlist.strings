@@ -10,6 +10,9 @@
 /* macOS Microphone permission prompt. */
 "NSMicrophoneUsageDescription" = "El Vorssaint fa servir el micròfon únicament si l’actives per a una gravació només d’àudio o de pantalla. Tu decideixes si comparteixes la gravació. Quan crees un enllaç temporal, es puja el vídeo amb l’àudio que hi has deixat.";
 
+/* macOS Speech Recognition permission prompt. */
+"NSSpeechRecognitionUsageDescription" = "El Vorssaint fa servir el reconeixement de veu d’Apple al teleprompter per seguir la teva veu i ressaltar les paraules mentre les llegeixes. El teu àudio es pot enviar a Apple.";
+
 /* macOS Camera permission prompt. */
 "NSCameraUsageDescription" = "El Vorssaint mostra la càmera només a la finestra de previsualització que obres, perquè puguis comprovar com et veus abans d’una trucada. No es grava res i res no surt del Mac.";
 

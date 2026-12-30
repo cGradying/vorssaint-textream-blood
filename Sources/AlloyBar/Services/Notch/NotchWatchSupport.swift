@@ -162,7 +162,7 @@ enum NotchWatchSupport {
     static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
         NotchSupport.isEnabled(in: defaults) && AppFeature.notchWatch.isAvailable(in: defaults)
             && defaults.bool(forKey: DefaultsKey.notchWatchEnabled)
-            && NotchSupport.modules(in: defaults).contains(.watch)
+            && NotchSupport.shows(.watch, in: defaults)
     }
 
     /// For comparing and finding words: no case, accents or extra spaces.

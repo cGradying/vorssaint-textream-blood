@@ -4,29 +4,6 @@
 import AppKit
 import SwiftUI
 
-/// The camera's place in an activity's strip: between its two halves, or
-/// past both of them where the strip leans to one side. Each strip marks all
-/// three places and this fills the one that applies.
-struct NotchCameraGap: View {
-    enum Place { case start, middle, end }
-    let geometry: NotchGeometry
-    let place: Place
-
-    init(_ geometry: NotchGeometry, _ place: Place) {
-        self.geometry = geometry
-        self.place = place
-    }
-
-    var body: some View {
-        let applies: Place = switch geometry.lean {
-        case .leading: .end
-        case .trailing: .start
-        case nil: .middle
-        }
-        if place == applies { Color.clear.frame(width: geometry.compactActivityCameraGap) }
-    }
-}
-
 /// Feedback is local to a visible control. No recurring work is needed.
 /// The pointer lifts a control slightly and a press settles it back, which is
 /// what makes the panel feel physical rather than painted on.

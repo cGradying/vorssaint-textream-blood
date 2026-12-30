@@ -40,46 +40,83 @@ struct NotchAgentStrip: View {
             ? geometry.compactActivityEdgeInset(boxHeight: iconSize + 4, radius: (iconSize + 4) / 2) : 0
         let textInset = !geometry.compactActivityUsesFooter
             ? geometry.compactActivityEdgeInset(boxHeight: textSize * 0.72, radius: 0) : 0
-        HStack(spacing: 0) {
-            NotchCameraGap(geometry, .start)
-            Button { service.openActivity(.agents) } label: {
-                HStack(spacing: 1) {
-                    if geometry.compactActivityWingWidth >= 28 {
-                        ForEach(working) { NotchAgentGlyph(provider: $0, size: iconSize) }
-                    }
-                }
-                .padding(.leading, iconInset)
-                .frame(width: geometry.compactActivityWingWidth, height: geometry.compactActivityContentHeight,
-                       alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            NotchCameraGap(geometry, .middle)
-            Button { service.openActivity(.agents) } label: {
-                Group {
-                    if geometry.compactActivityWingWidth >= 42 {
-                        NotchAgentReadoutTimeline(readout: NotchAgentReadout(rawValue: readout) ?? .elapsed) { date in
-                            let text = reading(at: date, live: live)
-                            Text(text)
-                                .font(.system(size: textSize, weight: .medium))
-                                .monospacedDigit()
-                                .foregroundStyle(tint)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.6)
-                                // A reading that gains a digit, like an hour
-                                // passing, needs wider wings; the service
-                                // measures the same reading.
-                                .onChange(of: NotchAgentSupport.readingShape(text)) { _, _ in
-                                    DispatchQueue.main.async { service.refreshPresentation() }
-                                }
+        let packsLeading = geometry.compactActivityPacksLeading
+        Group {
+            if packsLeading {
+                HStack(spacing: 0) {
+                    Button { service.openActivity(.agents) } label: {
+                        HStack(spacing: NotchLayout.compactPackedSpacing) {
+                            HStack(spacing: 1) {
+                                ForEach(working) { NotchAgentGlyph(provider: $0, size: iconSize) }
+                            }
+                            NotchAgentReadoutTimeline(readout: NotchAgentReadout(rawValue: readout) ?? .elapsed) { date in
+                                let text = reading(at: date, live: live)
+                                Text(text)
+                                    .font(.system(size: textSize, weight: .medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(tint)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.6)
+                                    .onChange(of: NotchAgentSupport.readingShape(text)) { _, _ in
+                                        DispatchQueue.main.async { service.refreshPresentation() }
+                                    }
+                            }
                         }
+                        .padding(.leading, iconInset)
+                        .padding(.trailing, NotchAgentSupport.stripCameraGap)
+                        .frame(width: geometry.compactActivityLeadingWingWidth,
+                               height: geometry.compactActivityContentHeight,
+                               alignment: .leading)
+                        .clipped()
+                        .contentShape(Rectangle())
+                    }
+                    Color.clear.frame(width: geometry.compactActivityCameraGap)
+                }
+                .frame(width: geometry.compactActivitySize.width,
+                       height: geometry.compactActivityContentHeight,
+                       alignment: .leading)
+                .offset(x: geometry.compactActivitySurfaceShift)
+            } else {
+                HStack(spacing: 0) {
+                    Button { service.openActivity(.agents) } label: {
+                        HStack(spacing: 1) {
+                            if geometry.compactActivityWingWidth >= 28 {
+                                ForEach(working) { NotchAgentGlyph(provider: $0, size: iconSize) }
+                            }
+                        }
+                        .padding(.leading, iconInset)
+                        .frame(width: geometry.compactActivityWingWidth, height: geometry.compactActivityContentHeight,
+                               alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    Color.clear.frame(width: geometry.compactActivityCameraGap)
+                    Button { service.openActivity(.agents) } label: {
+                        Group {
+                            if geometry.compactActivityWingWidth >= 42 {
+                                NotchAgentReadoutTimeline(readout: NotchAgentReadout(rawValue: readout) ?? .elapsed) { date in
+                                    let text = reading(at: date, live: live)
+                                    Text(text)
+                                        .font(.system(size: textSize, weight: .medium))
+                                        .monospacedDigit()
+                                        .foregroundStyle(tint)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.6)
+                                        // A reading that gains a digit, like an hour
+                                        // passing, needs wider wings; the service
+                                        // measures the same reading.
+                                        .onChange(of: NotchAgentSupport.readingShape(text)) { _, _ in
+                                            DispatchQueue.main.async { service.refreshPresentation() }
+                                        }
+                                }
+                            }
+                        }
+                        .padding(.trailing, textInset)
+                        .frame(width: geometry.compactActivityWingWidth, height: geometry.compactActivityContentHeight,
+                               alignment: .trailing)
+                        .contentShape(Rectangle())
                     }
                 }
-                .padding(.trailing, textInset)
-                .frame(width: geometry.compactActivityWingWidth, height: geometry.compactActivityContentHeight,
-                       alignment: .trailing)
-                .contentShape(Rectangle())
             }
-            NotchCameraGap(geometry, .end)
         }
         .frame(height: geometry.compactActivityContentHeight)
         .padding(.horizontal, geometry.compactActivityHorizontalPadding)

@@ -10,6 +10,9 @@
 /* macOS Microphone permission prompt. */
 "NSMicrophoneUsageDescription" = "Vorssaint, mikrofonu yalnızca ses kaydı veya ekran kaydı için açtığınızda kullanır. Kaydı paylaşıp paylaşmayacağınıza siz karar verirsiniz. Geçici bir bağlantı oluşturduğunuzda video, içinde bıraktığınız sesle birlikte yüklenir.";
 
+/* macOS Speech Recognition permission prompt. */
+"NSSpeechRecognitionUsageDescription" = "Vorssaint, prompterda sesinizi takip etmek ve okuduğunuz kelimeleri vurgulamak için Apple’ın konuşma tanıma özelliğini kullanır. Sesiniz Apple’a gönderilebilir.";
+
 /* macOS Camera permission prompt. */
 "NSCameraUsageDescription" = "Vorssaint, kameranızı yalnızca açtığınız önizleme penceresinde gösterir; böylece aramadan önce nasıl göründüğünüzü kontrol edebilirsiniz. Hiçbir şey kaydedilmez veya Mac'inizden çıkmaz.";
 

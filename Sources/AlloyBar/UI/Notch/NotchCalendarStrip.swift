@@ -20,7 +20,10 @@ struct NotchCalendarStrip: View {
 
     private var geometry: NotchGeometry { displayGeometry ?? service.compactActivityGeometry }
     private var text: NotchCalendarStrings { FeatureStrings.notchCalendar(l10n.language) }
-    private var usesFullRow: Bool { geometry.compactActivityUsesFooter || geometry.compactActivityWingWidth == 0 }
+    private var usesFullRow: Bool {
+        geometry.compactActivityUsesFooter
+            || (!geometry.compactActivityPacksLeading && geometry.compactActivityWingWidth == 0)
+    }
 
     var body: some View {
         // An event ending moves the countdown on, or clears it, before the
@@ -35,12 +38,21 @@ struct NotchCalendarStrip: View {
                 let remaining = NotchCalendarSupport.countdownText(until: countdown.target, now: context.date)
                 let showsJoin = joinButton && countdown.event.meetingURL != nil
                 Group {
-                    if let companion = service.compactCompanion, geometry.compactActivityWingWidth > 0 {
-                        paired(countdown, companion: companion, title: displayTitle, remaining: remaining,
-                               now: context.date, showsJoin: showsJoin)
+                    if let companion = service.compactCompanion,
+                       geometry.compactActivityPacksLeading || geometry.compactActivityWingWidth > 0 {
+                        if geometry.compactActivityPacksLeading {
+                            packedPaired(countdown, companion: companion, title: displayTitle, remaining: remaining,
+                                         now: context.date, showsJoin: showsJoin)
+                        } else {
+                            paired(countdown, companion: companion, title: displayTitle, remaining: remaining,
+                                   now: context.date, showsJoin: showsJoin)
+                        }
                     } else if usesFullRow {
                         soloFullRow(countdown, title: displayTitle, remaining: remaining, now: context.date,
                                     showsJoin: showsJoin)
+                    } else if geometry.compactActivityPacksLeading {
+                        packedSolo(countdown, title: displayTitle, remaining: remaining, now: context.date,
+                                   showsJoin: showsJoin)
                     } else {
                         soloWings(countdown, title: displayTitle, remaining: remaining, now: context.date,
                                   showsJoin: showsJoin)
@@ -114,13 +126,84 @@ struct NotchCalendarStrip: View {
                height: geometry.compactActivityContentHeight)
     }
 
+    private func packedSolo(_ countdown: NotchCalendarCountdown, title: String, remaining: String,
+                            now: Date, showsJoin: Bool) -> some View {
+        let inset = geometry.compactActivityEdgeInset(boxHeight: 9, radius: 0)
+        return HStack(spacing: 0) {
+            HStack(spacing: NotchLayout.compactPackedSpacing) {
+                Button { service.openCountdownEvent() } label: {
+                    HStack(spacing: NotchCalendarSupport.stripTitleSpacing) {
+                        Self.dot(countdown.event)
+                        Text(title)
+                            .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1).truncationMode(.tail)
+                    }
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .modifier(countdownAccessibility(countdown, title: title, now: now, showsJoin: false))
+                if showsJoin { joinControl }
+                Button { service.openCountdownEvent() } label: {
+                    Self.clock(remaining, ongoing: countdown.ongoing)
+                        .layoutPriority(1)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .modifier(countdownAccessibility(countdown, title: title, now: now, showsJoin: showsJoin))
+            }
+            .padding(.leading, inset)
+            .padding(.trailing, NotchTimerSupport.stripCameraGap)
+            .frame(width: geometry.compactActivityLeadingWingWidth,
+                   height: geometry.compactActivityContentHeight,
+                   alignment: .leading)
+            .clipped()
+            Color.clear.frame(width: geometry.compactActivityCameraGap)
+        }
+        .frame(width: geometry.compactActivitySize.width,
+               height: geometry.compactActivityContentHeight,
+               alignment: .leading)
+        .offset(x: geometry.compactActivitySurfaceShift)
+    }
+
+    private func packedPaired(_ countdown: NotchCalendarCountdown, companion: NotchCompactActivity, title: String,
+                              remaining: String, now: Date, showsJoin: Bool) -> some View {
+        let markInset = NotchCompanionMark.inset(companion, geometry: geometry)
+        return HStack(spacing: 0) {
+            HStack(spacing: NotchLayout.compactPackedSpacing) {
+                Button { service.openActivity(companion.module) } label: {
+                    NotchCompanionMark(companion: companion, geometry: geometry)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(NotchCompanionMark.label(companion, language: l10n.language))
+                .accessibilityHint(FeatureStrings.notch(l10n.language).open)
+                if showsJoin { joinControl }
+                Button { service.openCountdownEvent() } label: {
+                    Self.clockMark(countdown, remaining: remaining)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .modifier(countdownAccessibility(countdown, title: title, now: now, showsJoin: showsJoin))
+            }
+            .padding(.leading, markInset)
+            .padding(.trailing, NotchTimerSupport.stripCameraGap)
+            .frame(width: geometry.compactActivityLeadingWingWidth,
+                   height: geometry.compactActivityContentHeight,
+                   alignment: .leading)
+            .clipped()
+            Color.clear.frame(width: geometry.compactActivityCameraGap)
+        }
+        .frame(width: geometry.compactActivitySize.width,
+               height: geometry.compactActivityContentHeight,
+               alignment: .leading)
+        .offset(x: geometry.compactActivitySurfaceShift)
+    }
+
     /// Title left of the camera, clock (and Join) on the right as siblings so
     /// neither click steals the other.
     private func soloWings(_ countdown: NotchCalendarCountdown, title: String, remaining: String,
                            now: Date, showsJoin: Bool) -> some View {
         let inset = geometry.compactActivityEdgeInset(boxHeight: 9, radius: 0)
         return HStack(spacing: 0) {
-            NotchCameraGap(geometry, .start)
             Button { service.openCountdownEvent() } label: {
                 HStack(spacing: NotchCalendarSupport.stripTitleSpacing) {
                     Self.dot(countdown.event)
@@ -135,7 +218,7 @@ struct NotchCalendarStrip: View {
                 .contentShape(Rectangle())
             }
             .modifier(countdownAccessibility(countdown, title: title, now: now, showsJoin: false))
-            NotchCameraGap(geometry, .middle)
+            Color.clear.frame(width: geometry.compactActivityCameraGap)
             HStack(spacing: NotchCalendarSupport.stripJoinSpacing) {
                 if showsJoin { joinControl }
                 Button { service.openCountdownEvent() } label: {
@@ -157,7 +240,6 @@ struct NotchCalendarStrip: View {
             .padding(.trailing, inset)
             .frame(width: geometry.compactActivityWingWidth, height: geometry.compactActivityContentHeight,
                    alignment: .leading)
-            NotchCameraGap(geometry, .end)
         }
         .frame(width: geometry.compactActivitySize.width - geometry.compactActivityHorizontalPadding * 2,
                height: geometry.compactActivityContentHeight)
@@ -170,7 +252,6 @@ struct NotchCalendarStrip: View {
         let footer = geometry.compactActivityUsesFooter
         let markInset = NotchCompanionMark.inset(companion, geometry: geometry)
         return HStack(spacing: 0) {
-            NotchCameraGap(geometry, .start)
             Button { service.openActivity(companion.module) } label: {
                 Group {
                     if geometry.compactActivityWingWidth >= 28 {
@@ -184,7 +265,7 @@ struct NotchCalendarStrip: View {
             }
             .accessibilityLabel(NotchCompanionMark.label(companion, language: l10n.language))
             .accessibilityHint(FeatureStrings.notch(l10n.language).open)
-            NotchCameraGap(geometry, .middle)
+            Color.clear.frame(width: geometry.compactActivityCameraGap)
             HStack(spacing: NotchCalendarSupport.stripJoinSpacing) {
                 if showsJoin { joinControl }
                 Button { service.openCountdownEvent() } label: {
@@ -197,7 +278,6 @@ struct NotchCalendarStrip: View {
             .padding(.trailing, footer ? rowInset : geometry.compactActivityEdgeInset(boxHeight: 9, radius: 0))
             .frame(width: geometry.compactActivityWingWidth, height: geometry.compactActivityContentHeight,
                    alignment: .trailing)
-            NotchCameraGap(geometry, .end)
         }
     }
 

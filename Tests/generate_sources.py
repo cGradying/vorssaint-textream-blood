@@ -983,7 +983,7 @@ def main():
                     for prefix in ["    private struct DiskMetadata {", "    private struct MountedVolume {",
                                    "    func sample(", "    private static func bestCounter(",
                                    "    private func metadata(", "    private func sortVolumes(",
-                                   "    private static func mountedVolumes(", "    private static func importantFree(",
+                                   "    private func mountedVolumes(", "    private func importantFree(",
                                    "    private static func positiveUInt(_ value: Int?)",
                                    "    private static func positiveUInt(_ value: Int64?)"])
           + "}\n}\n"
@@ -2130,7 +2130,7 @@ def main():
     music_visibility = "".join(declaration(notch, prefix).replace("    private ", "    ", 1) for prefix in [
         "    private var hiddenUntilHover:", "    var fullscreenCompact:", "    var idleContent:", "    var hasMusicActivity:",
         "    private func musicStripHolds(", "    var compactActivity:",
-        "    var compactActivityGeometry:", "    private var leaningActivityGeometry:", "    private func compactGeometry(", "    var compactActivities:",
+        "    var compactActivityGeometry:", "    private func compactGeometry(", "    var compactActivities:",
         "    var compactCompanion:",
         "    var surfaceSize:", "    var surfaceShift:", "    func collapse(",
         "    private func detachCaptureIfClosingOnCollapse(", "    func endCaptureControls(",

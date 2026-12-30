@@ -378,6 +378,7 @@ if (( TEST )); then
         Sources/AlloyBar/Core/NotchWatchStrings.swift
         Sources/AlloyBar/Core/TeleprompterStrings.swift
         Sources/AlloyBar/Services/Notch/NotchWatchSupport.swift
+        Sources/AlloyBar/Services/AgentUsage/LocalAI.swift
         Sources/AlloyBar/Core/NotchMascotStrings.swift
         Sources/AlloyBar/Services/Notch/NotchMascotSupport.swift
         Sources/AlloyBar/Services/CommandBar/CommandBarDropletMotion.swift

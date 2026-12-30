@@ -183,7 +183,12 @@ final class PeripheralBatterySampler {
         var devices: [PeripheralBatteryDevice] = []
         var service = IOIteratorNext(iterator)
         while service != 0 {
-            if let properties = properties(for: service),
+            // Copying every property of every input device is slow, and most
+            // have no battery at all.
+            if PeripheralBatterySupport.percentKeys.contains(where: {
+                   IORegistryEntryCreateCFProperty(service, $0 as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() != nil
+               }),
+               let properties = properties(for: service),
                let device = device(from: properties, service: service) {
                 devices.append(device)
             }

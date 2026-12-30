@@ -20,6 +20,8 @@ final class DiskSampler {
 
     private var previous: [String: (counters: DiskIOCounters, time: TimeInterval)] = [:]
     private var sessionTotals: [String: DiskIOCounters] = [:]
+    private static let purgeableRefreshInterval: TimeInterval = 60
+    private var purgeableCache: [String: (bytes: UInt64, readAt: TimeInterval)] = [:]
     private var metadataCache: [String: (metadata: DiskMetadata, updatedAt: TimeInterval, isFull: Bool)] = [:]
     private static let metadataRefreshInterval: TimeInterval = 30
     /// Panel closed: identity metadata only changes on (re)mount, so a full
@@ -35,7 +37,7 @@ final class DiskSampler {
 
     func sample(now: TimeInterval, refreshMetadata: Bool = true) -> DiskReading {
         let counters = Self.readCounters()
-        let devices = Self.mountedVolumes().map { volume -> DiskDeviceReading in
+        let devices = mountedVolumes(now: now).map { volume -> DiskDeviceReading in
             let metadata = metadata(for: volume, now: now, refresh: refreshMetadata)
             let wholeDisk = metadata.wholeDisk
             let counter = Self.bestCounter(from: metadata.ioCounterIDs, counters: counters)
@@ -147,7 +149,7 @@ final class DiskSampler {
         var fileSystemType: String?
     }
 
-    private static func mountedVolumes() -> [MountedVolume] {
+    private func mountedVolumes(now: TimeInterval) -> [MountedVolume] {
         let keys: Set<URLResourceKey> = [
             .volumeNameKey,
             .volumeLocalizedNameKey,
@@ -168,17 +170,20 @@ final class DiskSampler {
         return urls.compactMap { url in
             guard let values = try? url.resourceValues(forKeys: keys),
                   values.volumeIsLocal != false,
-                  let total = positiveUInt(values.volumeTotalCapacity),
+                  let total = Self.positiveUInt(values.volumeTotalCapacity),
                   total > 0 else { return nil }
+            let rawFree = Self.positiveUInt(values.volumeAvailableCapacity)
             // Missing capacity is not evidence that a volume is full. As with
             // a missing total, leave it out until a current reading is available.
             guard let capacity = DiskSupport.capacity(
                 total: total,
-                rawFree: positiveUInt(values.volumeAvailableCapacity),
-                importantFree: importantFree(for: url, isReadOnly: values.volumeIsReadOnly == true)
+                rawFree: rawFree,
+                importantFree: importantFree(for: url, volume: values.volumeUUIDString ?? url.path,
+                                             rawFree: rawFree, now: now,
+                                             isReadOnly: values.volumeIsReadOnly == true)
             ) else { return nil }
             let name = values.volumeLocalizedName ?? values.volumeName ?? url.lastPathComponent
-            let identity = statfsIdentity(for: url.path)
+            let identity = Self.statfsIdentity(for: url.path)
             return MountedVolume(name: name.isEmpty ? url.path : name,
                                  mountPath: url.path,
                                  volumeUUID: values.volumeUUIDString,
@@ -219,11 +224,21 @@ final class DiskSampler {
     /// writable volume can answer it: asking a mounted image costs a round
     /// trip to the purge service and comes back as an error on every sample,
     /// which is what filled the log while a disk image was attached.
-    private static func importantFree(for url: URL, isReadOnly: Bool) -> UInt64? {
-        guard !isReadOnly,
-              let values = try? url.resourceValues(
-                forKeys: [.volumeAvailableCapacityForImportantUsageKey]) else { return nil }
-        return positiveUInt(values.volumeAvailableCapacityForImportantUsage)
+    ///
+    /// Each question makes that service look over everything it could purge,
+    /// so the purgeable part is asked for once a minute and added to the free
+    /// space of the moment in between.
+    private func importantFree(for url: URL, volume: String, rawFree: UInt64?, now: TimeInterval,
+                               isReadOnly: Bool) -> UInt64? {
+        guard !isReadOnly else { return nil }
+        if let rawFree, let cached = purgeableCache[volume], now - cached.readAt < Self.purgeableRefreshInterval {
+            return rawFree + cached.bytes
+        }
+        guard let values = try? url.resourceValues(
+                forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+              let free = Self.positiveUInt(values.volumeAvailableCapacityForImportantUsage) else { return nil }
+        if let rawFree { purgeableCache[volume] = (free > rawFree ? free - rawFree : 0, now) }
+        return free
     }
 
     private static func positiveUInt(_ value: Int?) -> UInt64? {

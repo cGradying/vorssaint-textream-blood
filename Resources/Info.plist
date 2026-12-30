@@ -44,7 +44,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>3.4.7-alloybar.9</string>
+	<string>3.4.7-alloybar.16</string>
 	<key>CFBundleSupportedPlatforms</key>
 	<array>
 		<string>MacOSX</string>
@@ -59,7 +59,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>119</string>
+	<string>126</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>
@@ -75,7 +75,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Vorssaint uses your microphone for the Teleprompter word tracking/voice-activated modes and when you turn it on for an audio-only or screen recording. You choose whether to share a recording.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Vorssaint uses on-device speech recognition in the Teleprompter to follow your voice and highlight words as you read them.</string>
+	<string>Vorssaint uses Apple speech recognition in the Teleprompter to follow your voice and highlight words as you read them. Your audio may be sent to Apple.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Show your upcoming appointments in the notch. Calendar events stay on this Mac.</string>
 	<key>NSCameraUsageDescription</key>

@@ -10,6 +10,9 @@
 /* macOS Microphone permission prompt. */
 "NSMicrophoneUsageDescription" = "只有在你為錄音或螢幕錄製開啟麥克風時，Vorssaint 才會使用麥克風。你可以自行決定是否分享錄製內容。建立暫時連結時，影片會連同你保留的音訊一起上傳。";
 
+/* macOS Speech Recognition permission prompt. */
+"NSSpeechRecognitionUsageDescription" = "Vorssaint 在提詞機中使用 Apple 的語音辨識來跟隨你的聲音，並在你朗讀時標示字詞。你的音訊可能會傳送給 Apple。";
+
 /* macOS Camera permission prompt. */
 "NSCameraUsageDescription" = "Vorssaint 只在你開啟的預覽視窗中顯示相機畫面，讓你在通話前確認自己的狀態。不會錄製任何內容，也不會有任何資料離開你的 Mac。";
 

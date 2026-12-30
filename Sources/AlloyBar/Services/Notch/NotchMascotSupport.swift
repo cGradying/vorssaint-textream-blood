@@ -1362,7 +1362,7 @@ enum NotchMascotSupport {
                          floats: true, bodyHeight: strip.stripBodyHeight)
         }
         // A strip on one side of the camera has no gap to come out of.
-        guard !strip.compactActivityUsesFooter, strip.lean == nil else { return nil }
+        guard !strip.compactActivityUsesFooter, !strip.compactActivityPacksLeading else { return nil }
         let wing = strip.compactActivityWingWidth
         guard wing >= self.size(stripHeight: strip.stripHeight, floats: false) + wingRoom else { return nil }
         return track(stripWidth: strip.compactActivitySize.width, stripHeight: strip.stripHeight, wing: wing,

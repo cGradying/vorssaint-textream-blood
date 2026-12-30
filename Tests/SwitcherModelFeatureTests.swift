@@ -2560,22 +2560,25 @@ enum SwitcherModelFeatureTests {
                    !SupportUpdateIntroInfo.shouldShow(appVersion: $0, lastSeenVersion: nil)
                },
                "support prompt never leaks into another release or a beta")
-        suite.expect(AppInfo.discordURL.absoluteString == "https://discord.gg/M6BwWH4BJp",
-               "the community action uses the permanent Discord invitation")
-        suite.expect(AppInfo.coffeeURL.absoluteString == "https://buymeacoffee.com/vorssaint",
-               "financial support uses Buy Me a Coffee")
-        suite.expect(AppInfo.socialURL.absoluteString == "https://x.com/vorssaint",
-               "social previews keep the official X profile")
+        // The fork must not send people to upstream's community or donation
+        // pages under its own name, so each link stays on its own repository.
+        suite.expect(AppInfo.repositoryURL.absoluteString == "https://github.com/cGradying/vorssaint-textream-blood"
+               && [AppInfo.discordURL, AppInfo.coffeeURL, AppInfo.socialURL].allSatisfy { $0 == AppInfo.repositoryURL },
+               "the fork's community, support and social links stay on its own repository")
         // AppInfo.version falls back to "dev" in this bare harness, so read
-        // the plist the shipped app will actually carry. The pin is a
-        // per-release decision: this check fails on every version bump so the
-        // decision above is made consciously, never by omission.
+        // the plist the shipped app will actually carry. The base version is a
+        // pin: moving to a newer upstream release fails here so the support
+        // prompt decision above is made consciously, never by omission.
         let releasePlist = NSDictionary(contentsOfFile: "Resources/Info.plist")
         let plistVersion = (releasePlist?["CFBundleShortVersionString"] as? String) ?? ""
-        suite.expect(plistVersion == "3.4.7",
-               "bumping the app version requires re-deciding the support prompt pin above")
+        let forkPrefix = "3.4.7-alloybar."
+        let forkRelease = plistVersion.hasPrefix(forkPrefix) ? Int(plistVersion.dropFirst(forkPrefix.count)) : nil
+        suite.expect(forkRelease != nil,
+               "a new upstream base version requires re-deciding the support prompt pin above")
+        suite.expect(!SupportUpdateIntroInfo.matchesRelease(plistVersion),
+               "the fork never shows upstream's support invitation")
         let plistBuild = (releasePlist?["CFBundleVersion"] as? String) ?? ""
-        suite.expect(plistBuild == "109",
+        suite.expect(plistBuild == forkRelease.map { String(110 + $0) },
                "every app version needs its own incremented bundle build")
         suite.expect(UpdateHighlightsInfo.releaseVersion == "3.4.0",
                "the stable release has its own tour marker without changing the installed version")

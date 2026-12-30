@@ -38,7 +38,7 @@ final class StatusItemController {
         beat.gpu = isHeld ? self.lastBeat?.gpu : beat.gpu
         beat.gpuHistory = Array(((self.lastBeat?.gpuHistory ?? []) + (beat.gpu.map { [$0] } ?? [])).suffix(8))
         self.lastBeat = beat
-        self.refresh()
+        if !self.refreshPulsePills() { self.refresh() }
     }
     private var defaultsObserver: NSObjectProtocol?
     /// Last combination applied by updateIconAppearance, so refresh ticks
@@ -123,6 +123,27 @@ final class StatusItemController {
                       y: button.bounds.minY,
                       width: maxX - minX,
                       height: button.bounds.height)
+    }
+
+    func visibleStatusItemFrames(on screen: CGRect, barHeight: CGFloat) -> [CGRect] {
+        let bar = CGRect(x: screen.minX, y: screen.maxY - barHeight, width: screen.width, height: barHeight)
+        let items = [statusItem, clipboardPreviewStatusItem].compactMap { $0 } + Array(metricStatusItems.values)
+        return items.compactMap { item -> CGRect? in
+            guard item.isVisible, let button = item.button else { return nil }
+            let axFrame = button.accessibilityFrame()
+            let reported = button.window?.convertToScreen(button.convert(button.bounds, to: nil))
+            let frame: CGRect
+            if StatusItemAnchorSupport.isTrustworthyStatusFrame(axFrame, screenFrames: [screen]) {
+                frame = axFrame
+            } else if let reported, StatusItemAnchorSupport.isTrustworthyStatusFrame(reported, screenFrames: [screen]) {
+                frame = reported
+            } else {
+                return nil
+            }
+            let visible = frame.intersection(bar)
+            guard !visible.isEmpty, visible.width < screen.width - 2 else { return nil }
+            return visible
+        }
     }
 
     func containsStatusItem(at screenPoint: NSPoint) -> Bool {
@@ -551,6 +572,23 @@ final class StatusItemController {
         guard !statusItem.isVisible, let button else { return statusItem }
         let others = [clipboardPreviewStatusItem].compactMap { $0 } + Array(metricStatusItems.values)
         return others.first { $0.button === button } ?? statusItem
+    }
+
+    /// Takes a beat straight to the processor and graphics pills. False when
+    /// one of them needs a new title, which is left to a whole refresh.
+    private func refreshPulsePills() -> Bool {
+        guard !isRefreshing, MenuBarMetricAppearance.current == .arch, let button = statusItem?.button else { return false }
+        let snapshot = MenuBarPulse.merge(lastBeat, into: SystemMonitor.shared.snapshot)
+        let live = MenuBarMetric.enabled(in: .standard).filter { $0 == .cpu || $0 == .gpu }
+        let replacements = MenuBarStrip.replacements
+        button.effectiveAppearance.performAsCurrentDrawingAppearance {
+            for metric in live { _ = MenuBarRenderer.attributed(for: snapshot, metrics: [metric], allowStacked: false) }
+        }
+        guard MenuBarStrip.replacements == replacements else { return false }
+        for button in [button] + metricStatusItems.values.compactMap(\.button) {
+            MenuBarStripOverlay.sync(button, titleChanged: false)
+        }
+        return true
     }
 
     /// Updates the countdown title and tooltip from the current session state.

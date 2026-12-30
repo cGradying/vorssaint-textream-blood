@@ -6,12 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### AlloyBar — Personal Non-Commercial Fork (`3.4.7-alloybar.9`, build `119`)
+### AlloyBar — Personal Non-Commercial Fork (`3.4.7-alloybar.16`, build `126`)
 Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signing, `AppInfo.selfUpdatesDisabled = true`) in compliance with `TRADEMARKS.md`. Intended for personal, non-commercial use only. **Originally based on Vorssaint `v3.4.7` (GPL-3.0-or-later)**, integrating Textream `v1.8.0` (MIT), Blood `v0.0.25` (MIT), and Rust `1.97.1`.
 
 ### Added
-- **The island keeps off menu bar icons:** the room on each side of the camera is measured separately, and an activity strip whose half would lie over an icon or a menu moves to the side that has space for both halves.
+- **The island packs left of the camera** when menu bar icons crowd its right side.
 - **CPU and GPU pills update every second** from a small sampler of their own in Rust. Everything else keeps the chosen interval.
+- **The local model on the AI page.** While DeepSeek Harness is installed, the page's top row shows whether Qwen4 35B is off, loading, ready or could not start, with a menu to open it or stop it and free its memory. It listens only while the page is open and never polls.
 
 ### Changed & Fixed
 - **The closed panel no longer keeps working.** Its live sections stayed mounted after it closed, so every reading was still laid out and an open row went on scanning processes. In a test copy of the app, CPU use after closing the panel fell from a median of 4.7% to 0.7%.
@@ -19,6 +20,14 @@ Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signin
 - **Mission Control check moved to Rust (`window_probe.rs`):** it lists window numbers first and describes only the few that matter, for half the CPU time per check (82 µs to 39 µs).
 - A drag asks which window it belongs to once instead of on every move.
 - The pills' three-step redraw animation is gone.
+- **Less work at rest:** the island reads the menu bar every five seconds unless something changed, without asking about every running app; the purge service is asked for reclaimable disk space once a minute; settled agent logs and accessories without a battery are skipped. Typical CPU use with the panel closed fell from about 3.4% to 1.4% (M5, one display).
+- **The app sleeps between readings while an agent works.** Core Animation plays the agent's mark by itself, capped at 15 steps a second, where the app used to wake for every step. A new CPU or GPU reading goes straight to its pill instead of rebuilding every menu bar title, pills are painted without sampling pixels that are plainly inside or outside a shape, and the island looks up one module's settings instead of all of them. The front app is looked up again only when it changes. With an agent working, CPU use fell further, from a median of 1.4% (mean 1.8%) to 0.8% (mean 0.9%).
+- The island reads a menu bar where nothing moved every fifteen seconds instead of five. Apps opening, quitting or coming to the front, and the pointer nearing the bar, still make it look within a second or so.
+- With the island packed left of the camera, hovering, clicking and looking for covered icons follow it there. They still assumed it was centred, so its far end did not open and the icons right of the camera could open it.
+- An app too slow to answer no longer makes the island forget icons it already knew, and a display change during a reading is read again at once.
+- Cleaning a link whose query keeps only an empty parameter leaves its question mark, as it did before the cleaner moved to Blood.
+- The Teleprompter is translated into Dutch, and its scroll speed follows the region's decimal mark.
+- The speech recognition prompt is translated, and no longer says recognition always stays on the Mac: Apple may receive the audio.
 
 ### AlloyBar — Personal Non-Commercial Fork (`3.4.7-alloybar.8`, build `118`)
 Rebranded to **AlloyBar** (`com.cgradying.alloybar`, original icon, local signing, `AppInfo.selfUpdatesDisabled = true`) in compliance with `TRADEMARKS.md`. Intended for personal, non-commercial use only. **Originally based on Vorssaint `v3.4.7` (GPL-3.0-or-later)**, integrating Textream `v1.8.0` (MIT), Blood `v0.0.25` (MIT), and Rust `1.97.1`.

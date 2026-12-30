@@ -201,7 +201,7 @@ enum NotchTimerSupport {
     static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
         NotchSupport.isEnabled(in: defaults) && AppFeature.notchTimer.isAvailable(in: defaults)
             && defaults.bool(forKey: DefaultsKey.notchTimerEnabled)
-            && NotchSupport.modules(in: defaults).contains(.timer)
+            && NotchSupport.shows(.timer, in: defaults)
     }
 
     /// The modes read as three words in a row, the current one underlined,

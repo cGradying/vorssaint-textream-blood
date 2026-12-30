@@ -1323,6 +1323,147 @@ enum NotchTests {
         }
     }
 
+    private static func leftPackedMenuSpaceContracts(_ suite: TestSuite) {
+        let screen = CGRect(x: 0, y: 0, width: 1920, height: 1243)
+        let barHeight: CGFloat = 38
+        let cameraWidth: CGFloat = 208
+        let camera = CGRect(x: screen.midX - cameraWidth / 2, y: screen.maxY - barHeight,
+                            width: cameraWidth, height: barHeight)
+        let menuLeft = CGRect(x: screen.minX + 10, y: camera.minY, width: 320, height: barHeight)
+        let crowdedRight = CGRect(x: camera.maxX + 6, y: camera.minY, width: 28, height: barHeight)
+        let straddlingRight = CGRect(x: camera.maxX - 4, y: camera.minY, width: 28, height: barHeight)
+
+        // Independent rooms preserve leading space when right is crowded or straddling on a physical notch.
+        let rooms = NotchMenuBarLayout.sideRooms(screen: screen, cameraWidth: cameraWidth, barHeight: barHeight,
+                                                 occupied: [menuLeft, crowdedRight], physicalCamera: camera)
+        suite.expect(rooms == NotchMenuBarSideRooms(leading: camera.minX - (menuLeft.maxX + 8), trailing: 0),
+                     "independent side rooms preserve leading clearance when the right side is crowded")
+        let straddled = NotchMenuBarLayout.sideRooms(screen: screen, cameraWidth: cameraWidth, barHeight: barHeight,
+                                                     occupied: [menuLeft, straddlingRight], physicalCamera: camera)
+        suite.expect(straddled?.trailing == 0 && (straddled?.leading ?? 0) > 400,
+                     "a status item straddling the physical camera's right edge zeros only trailing room")
+        let simulatedStraddled = NotchMenuBarLayout.sideRooms(screen: screen, cameraWidth: cameraWidth, barHeight: barHeight,
+                                                              occupied: [menuLeft, straddlingRight], physicalCamera: nil)
+        suite.expect(simulatedStraddled == nil,
+                     "a status item intersecting a simulated cutout still fails closed")
+
+        // Partial no-AX fallback finds visible status items and returns nil when none exist.
+        let partial = NotchMenuBarLayout.measuredSideRooms(screen: screen, cameraWidth: cameraWidth, barHeight: barHeight,
+                                                           menuItems: [], statusItems: [crowdedRight],
+                                                           physicalCamera: camera, requireMenuItems: false)
+        suite.expect(partial?.trailing == 0 && (partial?.leading ?? 0) > 500,
+                     "no-AX partial measurement detects right-side status items")
+        let emptyPartial = NotchMenuBarLayout.measuredSideRooms(screen: screen, cameraWidth: cameraWidth, barHeight: barHeight,
+                                                                menuItems: [], statusItems: [],
+                                                                physicalCamera: camera, requireMenuItems: false)
+        suite.expect(emptyPartial == nil,
+                     "no-AX partial measurement stays nil when no status items are visible")
+
+        func base(rooms: NotchMenuBarSideRooms?, sideRoom: CGFloat = 100, preferPacked: Bool = false) -> NotchGeometry {
+            var g = NotchGeometry(screen: screen, safeAreaTop: 37.5, cameraWidth: cameraWidth,
+                                  physicalCameraX: camera.minX, menuBarHeight: barHeight, compactSideRoom: sideRoom)
+            g.measuredSideRooms = rooms
+            g.preferPackedLeading = preferPacked
+            return g
+        }
+        let openRooms = NotchMenuBarSideRooms(leading: 500, trailing: 500)
+        let rightCrowded = NotchMenuBarSideRooms(leading: 500, trailing: 0)
+        let bothCrowded = NotchMenuBarSideRooms(leading: 30, trailing: 20)
+
+        let builders: [(String, (NotchGeometry) -> NotchGeometry)] = [
+            ("agents", { $0.compactAgentGeometry(wing: 58) }),
+            ("timer", { $0.compactTimerGeometry(showsDownloads: false, wing: 64) }),
+            ("music", { $0.compactMusicGeometry }),
+            ("downloads", { $0.compactDownloadGeometry(wing: 56) }),
+            ("watch", { $0.compactWatchGeometry(wing: 60) }),
+            ("calendar", { $0.compactCalendarGeometry(wing: 96, paired: false, showsJoin: false) }),
+            ("keepAwake", { $0.compactTimerGeometry(showsDownloads: false, wing: 56) })
+        ]
+        for (name, build) in builders {
+            let sym = build(base(rooms: openRooms))
+            suite.expect(!sym.compactActivityPacksLeading && sym.compactActivitySurfaceShift == 0
+                         && sym.compactActivityLeadingWingWidth == sym.compactActivityTrailingWingWidth,
+                         "\(name) stays symmetric when both sides have room")
+
+            let packed = build(base(rooms: rightCrowded))
+            var shifted = packed
+            shifted.surfaceShift = packed.compactActivitySurfaceShift
+            let frame = shifted.frame(for: packed.compactActivitySize)
+            suite.expect(packed.compactActivityPacksLeading && packed.compactActivityTrailingWingWidth == 0
+                         && packed.compactActivityLeadingWingWidth > 0
+                         && packed.compactActivitySurfaceShift == -packed.compactActivityLeadingWingWidth / 2
+                         && abs(frame.maxX - camera.maxX) <= 0.5
+                         && frame.minX >= camera.minX - rightCrowded.leading - 0.5,
+                         "\(name) packs cleanly into the left wing without crossing the camera's right edge")
+
+            let tight = build(base(rooms: bothCrowded, sideRoom: 20))
+            suite.expect(!tight.compactActivityPacksLeading,
+                         "\(name) does not pack left when neither side has enough room")
+        }
+
+        // Hysteresis keeps a packed strip stable across a narrow boundary band.
+        let stayPacked = base(rooms: NotchMenuBarSideRooms(leading: 500, trailing: 62), preferPacked: true)
+            .compactAgentGeometry(wing: 58)
+        let unpack = base(rooms: NotchMenuBarSideRooms(leading: 500, trailing: 70), preferPacked: true)
+            .compactAgentGeometry(wing: 58)
+        suite.expect(stayPacked.compactActivityPacksLeading && !unpack.compactActivityPacksLeading,
+                     "left-packing hysteresis prevents jitter near the right-wing threshold")
+
+        // Resting strip and notices also pack into the left wing when the right is crowded.
+        let packedRest = base(rooms: rightCrowded).restingWings
+        let openRest = base(rooms: openRooms).restingWings
+        suite.expect(packedRest.packsLeading && packedRest.trailing == 0 && !openRest.packsLeading,
+                     "resting wings shift left when the right side is crowded")
+
+        let preferredNotice = NotchNoticeWings(leading: 80, trailing: 100)
+        let packedNotice = base(rooms: rightCrowded).noticeWings(preferredNotice)
+        let openNotice = base(rooms: openRooms).noticeWings(preferredNotice)
+        suite.expect(packedNotice.trailing == 0 && packedNotice.leading > preferredNotice.leading
+                     && openNotice == preferredNotice,
+                     "notices pack into the left wing when the right side lacks room")
+
+        // Hover emphasis must never grow rightward over a status item.
+        let packedAgent = base(rooms: rightCrowded).compactAgentGeometry(wing: 58)
+        var hoverGeo = packedAgent
+        hoverGeo.surfaceShift = packedAgent.compactActivitySurfaceShift
+        let emphasized = NotchHoverEmphasis.size(from: packedAgent.compactActivitySize, geometry: hoverGeo)
+        suite.expect(emphasized.width == packedAgent.compactActivitySize.width,
+                     "hover emphasis does not expand a left-packed strip into crowded right-side items")
+
+        // Without Accessibility, do not blindly force strips left when no measurable
+        // item is in the way; shift left only when a real visible item collides.
+        // Use an offscreen display origin so live windows on the host Mac cannot flake this test.
+        let isoScreen = CGRect(x: 10000, y: 0, width: 1920, height: 1243)
+        let isoCamera = CGRect(x: isoScreen.midX - cameraWidth / 2, y: isoScreen.maxY - 37.5,
+                               width: cameraWidth, height: 37.5)
+        let isoGeo = NotchGeometry(screen: isoScreen, safeAreaTop: 37.5, cameraWidth: cameraWidth,
+                                   physicalCameraX: isoCamera.minX, menuBarHeight: barHeight, compactSideRoom: 100)
+        let farRightOwn = [CGRect(x: isoScreen.minX + 1500, y: isoCamera.minY, width: 120, height: barHeight)]
+        let clearNoAX = NotchMenuBarSpace.measureSideRooms(
+            pid: nil, geometry: isoGeo, primaryTop: isoScreen.maxY, ownWindow: -1,
+            ownStatusItems: farRightOwn, allowPartialWithoutAccessibility: true,
+            hasAccessibility: { false })
+        suite.expect((clearNoAX?.rooms.trailing ?? 0) > 400,
+                     "without Accessibility and with clear space beside the notch, strips stay symmetric")
+        let collidingOwn = [CGRect(x: isoCamera.maxX + 26, y: isoCamera.minY, width: 48, height: barHeight)]
+        let crowdedNoAX = NotchMenuBarSpace.measureSideRooms(
+            pid: nil, geometry: isoGeo, primaryTop: isoScreen.maxY, ownWindow: -1,
+            ownStatusItems: collidingOwn, allowPartialWithoutAccessibility: true,
+            hasAccessibility: { false })
+        suite.expect((crowdedNoAX?.rooms.trailing ?? 999) < 58,
+                     "without Accessibility, a measurable item behind the right wing triggers dynamic left packing")
+        if let crowdedNoAX {
+            var packed = isoGeo
+            packed.measuredSideRooms = crowdedNoAX.rooms
+            packed = packed.compactAgentGeometry(wing: 58)
+            var shifted = packed
+            shifted.surfaceShift = packed.compactActivitySurfaceShift
+            let frame = shifted.frame(for: packed.compactActivitySize)
+            suite.expect(packed.compactActivityPacksLeading && abs(frame.maxX - isoCamera.maxX) <= 0.5,
+                         "colliding right-side item packs the agent timer cleanly into the left wing")
+        }
+    }
+
     private static func menuSpaceReuseContracts(_ suite: TestSuite) {
         let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
         let previous = NotchGeometry(screen: screen, safeAreaTop: 0, cameraWidth: 0, menuBarHeight: 24, compactSideRoom: 0)
@@ -2172,6 +2313,7 @@ enum NotchTests {
         menuSpaceReuseContracts(suite)
         statusItemDiscoveryContracts(suite)
         menuSpaceOverlapContracts(suite)
+        leftPackedMenuSpaceContracts(suite)
         menuBarHeightContracts(suite)
         physicalStripContracts(suite)
         cameraFitContracts(suite)
@@ -2661,6 +2803,9 @@ enum NotchTests {
         suite.expect(NotchSupport.idleContent(in: defaults) == .none,
                "the retired controls idle option falls back to nothing")
         defaults.set(NotchIdleContent.none.rawValue, forKey: DefaultsKey.notchIdleContent)
+        suite.expect(NotchModule.allCases.allSatisfy {
+            NotchSupport.shows($0, in: defaults) == NotchSupport.modules(in: defaults).contains($0)
+        }, "asking for one module agrees with the list of them")
         suite.expect(NotchSupport.modules(in: defaults).contains(.mixer), "the full mixer has a direct destination")
         defaults.set(false, forKey: AppFeature.mixer.availabilityKey)
         suite.expect(!NotchSupport.modules(in: defaults).contains(.mixer)
@@ -3381,24 +3526,6 @@ enum NotchTests {
         suite.expect(NotchMenuBarLayout.sideRoom(screen: menuScreen, cameraWidth: 180, barHeight: 32,
             occupied: [CGRect(x: 630, y: 924, width: 60, height: 32)]) == nil,
                "occupied camera space cannot be treated as a free menu gap")
-        // A 14-inch display whose icons reach within 21 points of the camera.
-        let tight = NotchMenuBarLayout.sideRooms(
-            screen: CGRect(x: 0, y: 0, width: 1920, height: 1243), cameraWidth: 208, barHeight: 38,
-            occupied: [CGRect(x: 0, y: 1205, width: 338, height: 38), CGRect(x: 1085, y: 1205, width: 38, height: 38),
-                       CGRect(x: 900, y: 1205, width: 60, height: 38), CGRect(x: 1030, y: 1205, width: 35, height: 38),
-                       CGRect(x: 1070, y: 600, width: 38, height: 38)])
-        suite.expect(tight == NotchNoticeWings(leading: 518, trailing: 21),
-                     "each side of the camera is measured on its own, without what the camera hides")
-        suite.expect(NotchLean.fitting(wing: 52, rooms: tight) == .leading
-                     && NotchLean.fitting(wing: 52, rooms: .init(leading: 10, trailing: 104)) == .trailing,
-                     "a strip leans to the side that has the room for both its halves")
-        suite.expect(NotchNoticeWings(leading: 510, trailing: 28).settled(from: tight) == .init(leading: 510, trailing: 21)
-                     && NotchNoticeWings(leading: 530, trailing: 29).settled(from: tight) == .init(leading: 530, trailing: 29),
-                     "a few points of new room do not send the island back and forth")
-        suite.expect(NotchLean.fitting(wing: 21, rooms: tight) == nil
-                     && NotchLean.fitting(wing: 52, rooms: .init(leading: 103, trailing: 21)) == nil
-                     && NotchLean.fitting(wing: 0, rooms: tight) == nil,
-                     "and stays centred when it fits, or when neither side could take it")
         let secondaryMenu = CGRect(x: 1480, y: 924, width: 420, height: 32)
         let primaryStatus = CGRect(x: 950, y: 924, width: 520, height: 32)
         suite.expect(NotchMenuBarLayout.measuredSideRoom(screen: menuScreen, cameraWidth: 180, barHeight: 32,

@@ -30,7 +30,7 @@ enum NotchLockScreenSupport {
     /// Music follows the island's Music section, not its resting choice: an
     /// island that rests empty still has music to show when locked.
     static func showsMusic(in defaults: UserDefaults = .standard) -> Bool {
-        NotchSupport.modules(in: defaults).contains(.music)
+        NotchSupport.shows(.music, in: defaults)
     }
 
     /// A paused song stays while the Mac is locked once it has played there,
